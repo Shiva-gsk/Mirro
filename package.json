@@ -1,0 +1,29 @@
+{
+  "name": "mirro",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "node --test --test-concurrency=1 tests/scaffold",
+    "build": "pnpm -r --if-present build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.8",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.77.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "yjs": "13.6.33"
+    }
+  }
+}
