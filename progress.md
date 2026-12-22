@@ -1,6 +1,6 @@
 # Mirro — Progress Tracker
 
-Status: v4 engineering docs reviewed; accepted review decisions applied to the docs; T0.1 scaffold, T0.2 contracts/board-schema, T0.3 migrations and T0.4 eval build-integrity implemented and green. This file tracks the document audit, decisions and the Phase 0 onward plan.
+Status: v4 engineering docs reviewed; accepted review decisions applied to the docs; T0.1 scaffold, T0.2 contracts/board-schema, T0.3 migrations, T0.4 eval build-integrity and spike S1 implemented and green. This file tracks the document audit, decisions and the Phase 0 onward plan.
 
 Last updated: 2026-12-22
 
@@ -47,7 +47,7 @@ These were additive or clarifying only.
 | Phase | Scope | Status |
 |---|---|---|
 | Docs | Engineering constitution, architecture, contracts, ADRs | Reviewed; decisions applied; T0.1 planned |
-| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | T0.1–T0.4 done; S1–S5 not started |
+| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | T0.1–T0.4 and S1 done; S2–S5 not started |
 | Phase 1 | Backend skeleton, realtime, auth, eval hooks + gateway, web skeleton, eval harness, validation, persistence queue, recovery | Not started |
 | Phase 2 | Canvas tools, connectors/frames, pan/zoom, undo, presence, concurrency, compaction/retention | Not started |
 | Phase 3 | Offline, versions/history, comments, sharing/roles, journal/reapply | Not started |
@@ -90,16 +90,25 @@ These were additive or clarifying only.
 - Review: five-axis review approved; mutation checks (inverted build gate leaked `__mirro`; renamed badge failed eval marker check) both caught; fixed global-Vite resolution by declaring local Vite.
 - Verification: `pnpm lint`, `pnpm typecheck`, `pnpm test` (102 Vitest + 11 scaffold), `pnpm test:build-integrity`, `pnpm test:migrations` (16 pass).
 
-## 10. Immediate next steps
+## 10. S1 closeout (done)
 
-1. Start spike S1 (Hocuspocus veto/read-only/raw hook/broadcast/saved-ack/persist-queue sequence) before ADR-0001 work; then S2–S5.
-2. T1.1/T1.2 backend skeleton + realtime on S1 findings; T1.4 gateway; T1.5 web skeleton binding real eval hooks; T1.6 eval harness + first deployment.
-3. Freeze contracts at v1 after S1–S5 report; breaking changes need an ADR.
+- **Tests:** `tests/spikes/s1/realtime.test.mjs` (7) + `persist-queue.test.mjs` (5); `pnpm test:spike-s1` 12/12 pass. Root devDeps pinned: `@hocuspocus/server@4.11.0`, `@hocuspocus/provider@4.11.0`, `ws@8.23.4`, `@types/ws`, `yjs@13.6.33`. CI `spike-s1` job added with `postgres:16` service.
+- **Realtime contract proven:** read-only drops still hit `beforeHandleMessage`; raw hook bytes are the wire envelope and extracted payload equals `onChange.update`; client origins are `connection`, direct connections are `local` + context and broadcast; awareness does not fire `onChange`; stock throw reports code 1000 and leaves raw socket OPEN, explicit `connection.webSocket.close(code, reason)` + throw delivers `4400` and closes; provider may emit duplicate close callbacks; `outgoingMessage` cannot count Sync Step2 (generic empty `OutgoingMessage`), WebSocket `send` wrapper counts step1/step2/update; `sendStateless` reaches only the targeted connection.
+- **Persistence contract proven:** FIFO batching, duplicate re-send and within-batch dedupe, duplicate-only batches no-op, deterministic board row-lock contention, concurrent same-ID race deduped, two-process gap-free sequences `1..31` in commit order with matching notifications; `FOR UPDATE` must precede dedupe.
+- **Docs/ADR:** `docs/realtime-protocol.md` added (normative for T1.2/T1.7/T1.8); ADR-0001 rev 5 with explicit close protocol, counting wrapper seam, row-lock ordering rule, and `pg_notify` spike-only note. No custom WebSocket-server fallback needed. `docs/plans/S1-hocuspocus-spike.md` outcome filled.
+- **Review:** Five-axis review approved; mutation checks on lock removal, dedupe removal, explicit close removal, and read-only flag all failed the expected tests; fixes applied (ordered per-row notifications, notification `updateId` assertion, within-batch duplicate test, lint/socket capture, dead helpers removed, doc precision).
+- **Verification:** `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm test:migrations`, `pnpm test:build-integrity`, `pnpm test:spike-s1` all green.
 
-## 11. Open assumptions and risks
+## 11. Immediate next steps
+
+1. Run spikes S2–S5, then freeze contracts at v1 after the S1–S5 report; breaking changes need an ADR.
+2. T1.1/T1.2 backend skeleton + realtime on S1 findings (T1.2/T1.7/T1.8 checklist in `docs/realtime-protocol.md` §8); T1.4 gateway; T1.5 web skeleton binding real eval hooks; T1.6 eval harness + first deployment.
+3. Keep `tests/spikes/s1` green on Hocuspocus/Yjs upgrades via CI `spike-s1`; T1.2/T1.7/T1.8 port only proven seams (do not import from `tests/spikes/s1/`).
+
+## 12. Open assumptions and risks
 
 - Browser entry URL assumption: `/b/:boardId?token=<token>` (also `#token=`).
 - Backend host, PostgreSQL provider, default OpenRouter model and benchmark environment are not yet confirmed.
-- S1 must prove the validation/close/save-ack behavior; otherwise the custom Yjs WebSocket-server fallback is required.
+- S1 proved the validation/close/save-ack seams; the remaining risk is production port fidelity (BigInt sequence math, retry/error paths, browser WebSocket wrapper parity, both 4400 and 4409 codes), covered by T1.2/T1.7/T1.8.
 - The shadow document roughly doubles per-board memory; measure in S2 before sizing the host.
 - The eval harness must remain green against the deployed environment at every phase.

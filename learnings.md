@@ -121,3 +121,35 @@ Keep entries short. Do not include secrets, tokens or real board content.
 - **Fix / solution:** Added local `vite@^7.3.8` to `apps/web`, raised `engines.node` to `>=22.12`, typed `ImportMetaEnv` in `src/vite-env.d.ts`, and made the integrity script spawn each build with explicit `VITE_EVAL_MODE=false|true` + `NODE_ENV=production` and inspect only emitted output.
 - **Evidence:** Normal build emits 1 JS file with no markers; eval build emits 2 JS files and all four markers. Inverting the gate leaked `__mirro` into the normal build and failed the script; renaming the badge failed the eval marker assertion.
 - **Follow-up:** Never rely on a globally installed Vite; keep build flags explicit in every CI/deploy build command.
+
+### 2026-12-22 — Hocuspocus 4.11 `beforeHandleMessage` throw only sends a protocol CLOSE
+- **Area:** S1 spike, `tests/spikes/s1/realtime.test.mjs`, `docs/realtime-protocol.md`, ADR-0001 rev 5
+- **Symptom / problem:** Throwing in `beforeHandleMessage` blocked the update and cleared queued messages, but the provider reported close code `1000` and the raw WebSocket stayed OPEN. Calling `connection.webSocket.close(4400, reason)` before throwing delivered code `4400` + reason and closed the socket. On a raw close, provider `onClose`/`onDisconnect` callbacks each fired twice.
+- **Root cause:** Hocuspocus `Connection.close()` sends only a protocol `CLOSE` message carrying `error.reason`; `error.code` is dropped and the socket is not terminally closed. The stock provider hardcodes code `1000` on protocol CLOSE. Provider 4.11 also wires close callbacks twice.
+- **Fix / solution:** Recorded the normative explicit-close-then-throw sequence in `docs/realtime-protocol.md` §4 and ADR-0001 §2 Stage 2; tests pin both the stock failure and the explicit-close success. T1.7 must use `connection.webSocket.close(code, reason)` + throw for `4400`/`4409`.
+- **Evidence:** `pnpm test:spike-s1` tests `(d)` stock and `(d)` explicit; removing the explicit `.close()` makes the test time out waiting for raw close.
+- **Follow-up:** Make client close handling idempotent per session generation; verify both `4400` and `4409` in T1.7.
+
+### 2026-12-22 — Hocuspocus read-only messages still reach `beforeHandleMessage`; raw hook bytes are the envelope
+- **Area:** S1 spike, `tests/spikes/s1/realtime.test.mjs`, `docs/realtime-protocol.md`
+- **Symptom / problem:** Viewer/commenter Sync Step2/Update messages are dropped by Hocuspocus before apply and never fire `onChange`, yet they still invoke `beforeHandleMessage` with `connection.readOnly === true`. The `update` argument is the full wire envelope (`varString(docName)+varUint(type)+body`), not just the Yjs update.
+- **Root cause:** Hocuspocus gates writes inside `MessageReceiver.readSyncMessage` after the hook; the hook always receives raw message bytes.
+- **Fix / solution:** Stage 0/1 must parse the envelope and extract the payload after `syncType`; Stage 2 must skip `connection.readOnly` connections to avoid shadow divergence (`docs/realtime-protocol.md` §1/§3). Test (b) proves extracted bytes equal `onChange.update`; test (a) proved the read-only behavior and that setting `readOnly=false` fails the test.
+- **Evidence:** `pnpm test:spike-s1` tests `(a)`, `(b)`; viewer flag mutation fails `(a)`.
+- **Follow-up:** T1.7 implements envelope parse and `readOnly` skip before shadow apply.
+
+### 2026-12-22 — Provider `outgoingMessage` cannot count Sync Step2; wrap WebSocket `send`
+- **Area:** S1 spike, `tests/spikes/s1/realtime.test.mjs`, ADR-0001 §5
+- **Symptom / problem:** `HocuspocusProvider` emits typed `UpdateMessage` events, but Sync Step2 replies are generic `OutgoingMessage` events with `type`/`description` undefined and an empty `toUint8Array()`.
+- **Root cause:** The provider emits the generic message wrapper without exposing the `MessageSender` encoder bytes.
+- **Fix / solution:** Count outgoing sync messages by wrapping the `WebSocketPolyfill` and parsing the envelope header in `send(data)`, counting `messageType === 0 && syncType in {1,2}` (`docs/realtime-protocol.md` §5). Test `(d2)` proves step1/step2/update are distinguishable on the wire.
+- **Evidence:** `pnpm test:spike-s1` test `(d2)`; Node `ws` subclass wrapper.
+- **Follow-up:** Verify the browser WebSocket wrapper and parsing of `ArrayBuffer`/`Uint8Array` in `packages/crdt-client` (T1.2/T1.7); test batching behavior if `flushDelay` is enabled.
+
+### 2026-12-22 — Per-board persist queue needs row lock before dedupe; ordered test notifications
+- **Area:** S1 spike, `tests/spikes/s1/persist-queue.mjs`, `docs/realtime-protocol.md` §6
+- **Symptom / problem:** Without `SELECT ... FROM boards WHERE id=$1 FOR UPDATE` before the duplicate lookup, two concurrent batches with the same `update_id` both missed the lookup and one failed with `board_updates_board_update_key`. Set-based `SELECT pg_notify(...) ... ORDER BY sequence` also did not safely guarantee notification enqueue order (target-list evaluation can precede sort).
+- **Root cause:** Dedupe read and sequence allocation raced across transactions; PostgreSQL notification call order is defined by execution order of `pg_notify` invocations, not a set query's `ORDER BY`.
+- **Fix / solution:** Lock the board row first, then dedupe (including within-batch duplicates), allocate with `RETURNING`, insert, and in spike instrumentation issue one awaited `pg_notify` call per committed row in sequence order. Test asserts notification sequence and `updateId` order match DB rows across two processes.
+- **Evidence:** `pnpm test:spike-s1` persistence tests 5/5; removing `FOR UPDATE` or committed-row dedupe fails with the unique constraint; two-process run yields sequences `1..31` with one shared row.
+- **Follow-up:** T1.8 uses BigInt-safe sequence math, Redis publish only after COMMIT, and retry/idempotency/fault-injection coverage.
