@@ -49,3 +49,27 @@ Keep entries short. Do not include secrets, tokens or real board content.
 - **Fix / solution:** Planned T0.1 with explicit seams: workspace discovery, `.env.example` completeness, single-Yjs dependency graph and CI quality gates. Seams are recorded in `docs/plans/T0.1-monorepo-scaffold.md` and must be confirmed before the first test is written.
 - **Evidence:** `docs/plans/T0.1-monorepo-scaffold.md`.
 - **Follow-up:** Confirm the seams before implementation; then use one red -> green slice at a time.
+
+### 2026-12-22 — pnpm was not installed; pwsh helper had to avoid `shell: true`
+- **Area:** T0.1 scaffold, `tests/scaffold/helpers.mjs`, local toolchain
+- **Symptom / problem:** `pnpm` was not on PATH and `corepack` was missing. After installing pnpm globally, `execFileSync("pnpm.cmd", ...)` failed on Windows with `EINVAL`, and adding `shell: true` produced `DEP0190` deprecation warnings.
+- **Root cause:** Node 22+ refuses to spawn `.cmd` files directly for security, and `shell: true` with an args array is deprecated.
+- **Fix / solution:** Installed `pnpm@10.34.10` globally. The test helper uses `process.env.npm_execpath` when invoked under pnpm, and otherwise runs `cmd.exe /d /s /c "pnpm <args>"` on Windows.
+- **Evidence:** `pnpm test` passes with no deprecation warnings.
+- **Follow-up:** Keep root `packageManager` and CI `pnpm/action-setup` version in sync at `10.34.10`; replace global install with `corepack` if available.
+
+### 2026-12-22 — `rootDir`/`outDir` in shared tsconfig broke package typecheck
+- **Area:** T0.1 scaffold, `tsconfig.base.json`
+- **Symptom / problem:** `pnpm typecheck` failed with TS6059 because every package extending the base config resolved `rootDir` to the repo-root `src` folder.
+- **Root cause:** `rootDir`/`outDir` in an extended config are resolved relative to the base config's directory.
+- **Fix / solution:** Removed `rootDir` and `outDir` from `tsconfig.base.json`; each package tsconfig declares its own `rootDir: "src"` and `outDir: "dist"`.
+- **Evidence:** `tests/scaffold/typescript.test.mjs` runs `pnpm typecheck`; all 6 packages pass.
+- **Follow-up:** Any new workspace package needs its own `rootDir`/`outDir` in its tsconfig.
+
+### 2026-12-22 — Negative lint test was too permissive
+- **Area:** T0.1 scaffold, `tests/scaffold/lint.test.mjs`
+- **Symptom / problem:** The test only asserted an error matching `/consistent-type-imports|error/i`, so any ESLint failure (e.g. a broken config) would pass it.
+- **Root cause:** `assert.throws` matched the generic CLI error text instead of the rule id.
+- **Fix / solution:** Caught the failure explicitly, required it to exist, and asserted the combined stdout/stderr contains `consistent-type-imports`.
+- **Evidence:** Test passes against the workspace config; rule is enforced in `eslint.config.mjs`.
+- **Follow-up:** Negative tests must match the specific diagnostic, not "any non-zero exit".

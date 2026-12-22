@@ -1,6 +1,6 @@
 # Mirro — Progress Tracker
 
-Status: v4 engineering docs reviewed; accepted review decisions applied to the docs; implementation has not started. This file tracks the document audit, decisions and the Phase 0 onward plan.
+Status: v4 engineering docs reviewed; accepted review decisions applied to the docs; T0.1 monorepo scaffold implemented and green. This file tracks the document audit, decisions and the Phase 0 onward plan.
 
 Last updated: 2026-12-22
 
@@ -47,21 +47,33 @@ These were additive or clarifying only.
 | Phase | Scope | Status |
 |---|---|---|
 | Docs | Engineering constitution, architecture, contracts, ADRs | Reviewed; decisions applied; T0.1 planned |
-| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | T0.1 planned; rest not started |
+| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | T0.1 done; rest not started |
 | Phase 1 | Backend skeleton, realtime, auth, eval hooks + gateway, web skeleton, eval harness, validation, persistence queue, recovery | Not started |
 | Phase 2 | Canvas tools, connectors/frames, pan/zoom, undo, presence, concurrency, compaction/retention | Not started |
 | Phase 3 | Offline, versions/history, comments, sharing/roles, journal/reapply | Not started |
 | Phase 4 | AI job infrastructure, cluster/diagram/summary, client apply/claim/revert, worker isolation | Not started |
 | Phase 5 | Benchmark, export/templates, delivery docs, bonus, final bug bash | Not started |
 
-## 6. Immediate next steps
+## 6. T0.1 closeout (done)
 
-1. Confirm the T0.1 seams in `docs/plans/T0.1-monorepo-scaffold.md`, then implement T0.1 slice by slice with the `tdd` and `code-review-and-quality` skills.
-2. Start T0.2: `packages/contracts` + `packages/board-schema` via TDD.
-3. Start S1 (Hocuspocus spike) first; ADR-0001 depends on the `beforeHandleMessage` veto and save-ack hooks.
-4. Freeze contracts at v1 after S1–S5 report.
+- Workspace: `apps/web`, `services/backend`, `packages/contracts`, `packages/board-schema`, `packages/crdt-client`, `tests/eval-harness`, plus `tests/scaffold`.
+- Strict TS: `tsconfig.base.json` with `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noFallthroughCasesInSwitch`, `noUnusedLocals`, `noUnusedParameters`; per-package `rootDir`/`outDir`.
+- Lint: flat `eslint.config.mjs` with typescript-eslint recommended, `consistent-type-imports` and `no-explicit-any` as errors.
+- Yjs: root `pnpm.overrides.yjs = 13.6.33`; `packages/crdt-client` is the only consumer; lockfile has one `yjs` version.
+- Env: `.env.example` mirrors every key in `docs/env.md` (backend + web), placeholders only.
+- CI: `.github/workflows/ci.yml` with `permissions: contents: read`, Node 22, pnpm 10.34.10, frozen install, lint, typecheck, test, build.
+- Tests: 9 `node:test` checks in `tests/scaffold/` (seams S1–S5).
+- Review: five-axis review approved; mutation check on `yjs.test.mjs` confirmed it fails on the wrong version.
+- Toolchain: Node >= 22 (tested on v26.15.0), pnpm 10.34.10.
 
-## 7. Open assumptions and risks
+## 7. Immediate next steps
+
+1. Start T0.2: `packages/contracts` + `packages/board-schema` via TDD (seams agreed before tests).
+2. Start S1 (Hocuspocus spike) first; ADR-0001 depends on the `beforeHandleMessage` veto and save-ack hooks.
+3. Freeze contracts at v1 after S1–S5 report.
+4. T0.4 adds the eval on/off build-integrity CI job; do not fake it earlier.
+
+## 8. Open assumptions and risks
 
 - Browser entry URL assumption: `/b/:boardId?token=<token>` (also `#token=`).
 - Backend host, PostgreSQL provider, default OpenRouter model and benchmark environment are not yet confirmed.
