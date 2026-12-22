@@ -1,188 +1,99 @@
-# Mirro — Testing and Acceptance Strategy
+# Mirro — Testing and Acceptance Strategy (v4)
 
-## 1. Testing philosophy
+## 1. Philosophy
+Test through the same public interfaces the grader uses. Unit tests cover pure logic; only integration/E2E tests prove collaboration, persistence, offline recovery and permissions. Every feature ships with: unit tests, integration test, negative/permission tests, and an E2E path where user-visible.
 
-Test the system through public interfaces wherever possible. Unit tests are useful but cannot prove collaboration, persistence, offline recovery, or cross-instance correctness.
+## 2. Environments
+- **Local:** Docker Compose (backend + Postgres), web via Vite.
+- **CI (GitHub Actions):** Postgres service; apply migrations from empty; lint, typecheck, unit, integration; Playwright smoke (2 browsers) on every PR; concurrency suite (6 browsers) and perf on main.
+- **Evaluation:** deployed Vercel + backend with `EVAL_MODE=true` / `VITE_EVAL_MODE=true`. `tests/eval-harness` runs against any base URL via env (`BASE_URL`, `REALTIME_URL`) and is run against the deployment at the end of every phase.
 
-Every feature must include:
-- Unit tests for pure logic and validation.
-- Service integration tests.
-- Permission and negative-path tests.
-- End-to-end tests for user-visible workflows.
-- Observability sufficient to diagnose failures.
+## 3. `tests/eval-harness` (build in Phase 1, grows each phase)
+A standalone package that behaves like the grader:
+1. `POST /api/eval/session`, assert shape and four tokens.
+2. Concurrent REST: 4 roles × N parallel POST/PATCH/GET; assert role matrix, no 429/5xx, final GET contains every created ID exactly once.
+3. Open 6 Playwright contexts on `/b/:id?token=...`; use `window.__mirro` and the DOM mirror to create/move/edit; assert every browser sees every object; compare with REST GET.
+4. REST writes while browsers are open: assert browsers update without reload.
+5. Offline/reconnect, restore, AI, and performance scenarios added as they land.
+Output is a pass/fail report plus timings; keep the latest report in `docs/eval-report.md`.
 
-## 2. Test environments
+## 4. Evaluation hook contract tests
+1. Session returns `board_id` + four tokens (exact keys).
+2. All roles can GET; owner/editor can POST and PATCH; commenter/viewer get 403.
+3. No token/invalid token -> 401; token for another board -> 403; unknown board -> 404; unknown object PATCH -> 404.
+4. Defaults: POST with only `type` works; connector with negative `w/h` works.
+5. Invalid type, NaN/out-of-range coordinates, oversize text -> 400. Unknown fields stripped.
+6. Browser-created objects appear in GET; REST-created objects appear in open browsers.
+7. `EVAL_MODE=false` -> eval routes 404.
+8. Many concurrent users: no 429, no lost writes.
 
-### Local
-Docker Compose with web, API, realtime, AI worker, PostgreSQL, and Redis.
+## 5. Realtime tests
+- **Concurrent creation:** 6 browser clients, each creating 100+ objects; assert all IDs in REST GET and in every browser; no duplicates.
+- **Concurrent patching:** different fields converge with both changes; same field converges to one identical value on all replicas.
+- **Read-only enforcement:** a viewer/commenter WebSocket that sends a raw update changes nothing (live doc and shadow).
+- **Presence:** cursor + name visible; cursor movement creates no `board_updates` rows; disconnect clears presence; cursor rate limiting.
+- **Role change:** downgrade a connected editor -> connection closes -> reconnect read-only -> writes ignored.
+- **Yjs assumptions:** one test per fact F1–F6 (ADR-0001 §0), run on every `yjs` upgrade.
+- **Raw-update validation (ADR-0001 §2):** unit tests per rule, each for a first write **and an overwrite** of an existing key; an ordinary drag, resize and text edit pass; a property/fuzz suite asserts nothing invalid reaches the live doc or peers; an update with missing dependencies -> 4409, nothing applied; a rejected update -> 4400 and nothing later from that doc applies.
+- **Limits:** paste or offline-merge 2,000 objects and confirm it is accepted.
+- **Normalization:** concurrent cycle, dangling connector and overflow converge identically on all replicas.
+- **Save acknowledgement:** Saved appears only after commit, including for delete-only changes (undo of a create) with persistence stalled; a dropped ack shows Saving until the next; reconnect re-sends unsaved edits.
+- **Recovery:** five unsaved edits plus one rejected -> all six listed in the recovery copy before local data is deleted.
 
-### CI
-- Start PostgreSQL and Redis as service dependencies.
-- Apply migrations from an empty database.
-- Run unit and integration tests.
-- Run browser tests against real services.
-- Run a smaller concurrency suite on every PR.
-- Run full load/performance suite on main or scheduled builds.
+## 6. Offline and reconnect
+1. Browser A offline (Playwright `context.setOffline(true)`).
+2. B creates/edits objects. A edits existing and new objects offline, then reloads while offline (IndexedDB restores).
+3. A reconnects; all clients and REST converge with both sets of edits.
+4. Repeat with A demoted while offline: A's local edits are discarded, not merged; A's UI shows the banner.
+5. Reconnect storm (A/B toggling) and duplicate update submission are idempotent.
+6. Save status transitions: Saved -> Saving -> Offline -> Saved.
 
-### Evaluation
-Deploy with `EVAL_MODE=true` only for the evaluation environment. Verify the public repository and deployment use the same code path as local tests.
+## 7. Persistence and history
+- Write updates, kill backend, restart, state intact.
+- Kill during flush window: client re-sends unsaved edits after reconnect; nothing shown as "Saved" is lost.
+- Gateway write never acknowledged or broadcast if the DB commit fails (inject failure).
+- Compaction during concurrent writes; snapshot + tail equals live state (same state vector and canonical objects; do not compare encoded bytes across documents).
+- A snapshot that fails verification prunes nothing.
+- Version create/list/preview/restore while clients are connected; restore is a new update; pre-restore backup version exists; restore can itself be undone via the backup.
+- Delete-then-restore keeps IDs; deleted objects never reappear from stale patches.
+- **Ordering (ADR-0001 §4):** fail a gateway commit while a second client edits the same field -> 503, the second client's value survives, peers never see the failed value, and the next gateway write converges on all replicas; lose the connection during `COMMIT` -> no divergence after recovery; re-send an already committed update -> batch succeeds, no gap; sequences are gap-free in commit order with two writers hitting one board (run against two backend processes); compaction under concurrent writes never misses a sequence; kill the backend between broadcast and commit -> reconnecting clients restore the update; peers' dependent edits resolve.
+- **Retention and compression:** gzip round-trip equals the original state hash; pruning never deletes rows needed above the oldest retained snapshot; versions survive snapshot deletion; load time from a compressed snapshot measured; storage per board with 50 versions recorded.
 
-## 3. Evaluation endpoint contract tests
+## 8. Canvas tests
+Create/select/move/resize/edit/delete all types; pan/zoom at large ± coordinates with correct screen<->world transforms; connectors follow objects and dangle on endpoint delete; frame parenting, unparenting, cycle repair; undo/redo with intervening remote edits; selection/presence never persisted.
 
-1. `POST /api/eval/session` returns board ID and all four tokens.
-2. Owner/editor/commenter/viewer can read the board.
-3. Owner/editor can create and patch objects.
-4. Commenter/viewer cannot create or patch objects.
-5. `GET` reflects browser-originated and REST-originated changes.
-6. REST-originated changes are received by already connected browsers through realtime sync.
-7. Invalid object type, coordinates, dimensions, and oversized text are rejected.
-8. Tokens cannot access another evaluation board.
+## 9. AI tests
+See `ai-spec.md` §8. Every feature: queued -> running -> succeeded/failed, validation, authorization recheck, durable apply, visible in a second browser, undo in one step, redo. Claim/fallback/idempotency races and worker isolation cases are listed in `ai-spec.md` §8.
 
-## 4. Realtime tests
+## 10. Comments and notifications
+Create board/object comments; reply; resolve/reopen; mention a member; reject non-member mention; notification created once despite retry; viewer cannot comment; commenter cannot edit objects; notification bell updates within 5 s.
 
-### Concurrent creation
-- Connect six browser clients, preferably across two realtime instances.
-- Each creates at least 100 objects with unique IDs.
-- Assert all expected IDs exist through REST GET and in every browser.
-- Assert no duplicate IDs or missing objects.
+## 11. Performance benchmark
+Record environment (CPU, RAM, browser, network, backend region, DB region) before claiming results.
+- Seed 2,000 objects (stickies, shapes, text, connectors, frames) with `pnpm seed:board2000`.
+- Measure with Playwright: cold load to interactive canvas (`window.__mirro.getObjects().length === 2000` and first paint), warm load, frame time during scripted pan/zoom (CDP tracing), memory, API p50/p95, WebSocket update latency, persistence latency.
+- Report **local** and **deployed** numbers separately. Target: deployed cold load < 2 s from a typical network. Do not claim compliance from unit tests.
+- Budget checks run in CI on main with a generous threshold to catch regressions.
 
-### Concurrent patching
-- Patch different fields on the same object concurrently.
-- Assert replicas converge.
-- Patch the same field concurrently.
-- Assert all replicas converge to the same deterministic result.
+## 12. Observability checks
+Counters exist and move: active connections, reconnects, accepted/rejected/repaired updates, flush latency, load duration, snapshot age, AI job states, permission denials. Logs carry request IDs and contain no tokens/board text.
 
-### Presence
-- Verify cursor/name visibility.
-- Verify cursor changes do not create durable board updates.
-- Verify disconnect clears presence.
-- Verify cursor rate limiting.
+## 13. Bonus tests (only if built)
+- Two instances behind Redis: edits on each converge; Redis interruption heals via state-vector resync.
+- Voice-to-sticky and AI critique: E2E on the deployed site.
 
-### Multi-instance
-- Connect clients to different realtime instances.
-- Edit on each side.
-- Assert both sides converge.
-- Stop Redis temporarily, restore it, and verify state-vector resync repairs missed fan-out.
+## 14. Deployment and build-integrity tests
+- Run `docs/deployment-verification.md` V1–V14 against the deployed Vercel + backend pair; save the results in `docs/deployment-report.md`.
+- Build integrity (CI): build the web app with `VITE_EVAL_MODE=false` and `true`. In the false build, grep the output for `__mirro`, `board-objects`, `evalHooks` and the "Evaluation mode" badge string: none may be present. In the true build they must be present. Playwright confirms `window.__mirro` is undefined in the normal build and that `/api/eval/session` returns 404 when `EVAL_MODE` is off.
+- A runtime-mismatch test: eval build against a backend with `EVAL_MODE=false` leaves hooks inactive.
 
-## 5. Offline and reconnect tests
-
-1. Load board and enable IndexedDB persistence.
-2. Disconnect browser A from network.
-3. Browser B creates and updates objects.
-4. Browser A edits existing and new objects offline.
-5. Reload browser A while offline.
-6. Reconnect A.
-7. Assert accepted updates converge in all clients and REST GET.
-8. Repeat with A's role revoked while offline; unauthorized local changes must not enter shared state.
-
-Test reconnect storms and duplicate update submission.
-
-## 6. Persistence and history tests
-
-- Write updates, kill realtime process, restart, and verify state.
-- Kill process after DB commit but before broadcast; reconnecting client must receive update.
-- Kill process before DB commit; mutation must not be falsely acknowledged.
-- Compact while writes are happening.
-- Verify snapshot plus tail updates reconstruct exact current state.
-- Restore historical version while clients are connected.
-- Verify restore is a new update and history remains available.
-- Verify compaction does not delete data needed by retained versions.
-
-## 7. Canvas tests
-
-- Create, select, move, resize, edit text, and delete all supported types.
-- Pan and zoom across large positive and negative world coordinates.
-- Verify screen/world coordinate transformations.
-- Verify connectors follow moved objects and dangling connector policy.
-- Verify frame containment, unparenting, and cycle prevention.
-- Verify undo/redo with local and remote changes.
-- Verify selection and presence do not pollute durable board state.
-
-## 8. AI tests
-
-### Clustering
-- Selected IDs only.
-- Empty and single-note selection.
-- Invalid/unknown IDs.
-- Model returns malformed JSON.
-- Job retry does not duplicate cluster frames.
-- Concurrent note edits cause stale-result handling.
-
-### Diagram
-- Valid URL-shortener prompt.
-- Empty/oversized prompt.
-- Invalid edge endpoint.
-- Unsupported node type.
-- Excessive node count.
-- Apply result as one identifiable undoable transaction.
-
-### Summary
-- Empty board.
-- Large board.
-- Action items without invented owners/deadlines.
-- Summary uses a consistent snapshot.
-- Failed provider and retry.
-- Job progress and terminal status.
-
-For every AI feature verify: queued → running → succeeded/failed, result validation, authorization recheck, durable CRDT application, broadcast to clients, and undo behaviour.
-
-## 9. Comments and notifications
-- Create comment on board and object.
-- Reply to thread.
-- Resolve/reopen.
-- Mention valid board member.
-- Reject mention of non-member.
-- Notification is created once despite retry.
-- Viewer cannot comment.
-- Commenter can comment but cannot edit canvas objects.
-
-## 10. Performance benchmark
-
-Define and record benchmark environment (CPU, RAM, browser, network, deployment topology) before claiming the 2-second target.
-
-Seed 2,000 objects with a representative mix:
-- sticky notes
-- rectangles/ellipses
-- text
-- connectors
-- frames
-
-Measure:
-- cold initial board load
-- warm load
-- time to first interactive canvas
-- p50/p95 API response
-- WebSocket update latency
-- frame time during pan/zoom
-- memory usage
-- update persistence latency
-
-Acceptance target from brief: 2,000-object board loads in under 2 seconds. Specify whether measurement is local LAN or deployed network; report both if possible. Do not claim compliance from a synthetic unit test.
-
-## 11. Reliability and observability
-Capture:
-- active WebSocket connections
-- reconnect attempts/success
-- update accept/reject counts
-- persistence latency/failures
-- Redis publish/receive failures
-- board load duration
-- snapshot age and compaction duration
-- AI job queue depth, duration, retry and failure counts
-- permission denials
-
-Use correlation IDs across API, realtime, and AI job logs. Never log tokens or full board content by default.
-
-## 12. Release checklist
-- Fresh deployment from README succeeds.
-- Migrations run from empty database.
-- Health and readiness endpoints work.
-- Evaluation flag is off by default and enabled in evaluation deployment.
-- All evaluation endpoint tests pass.
-- Six-browser collaboration test passes.
-- Offline/reconnect test passes.
-- Crash recovery and restore tests pass.
-- Permission matrix tests pass.
-- AI workflows pass and results are undoable.
-- 2,000-object benchmark results are recorded.
-- Public repository contains setup instructions, architecture, env example, and test commands.
+## 15. Release checklist
+- Fresh clone: `pnpm i && docker compose up` works; `.env.example` complete.
+- Migrations from empty DB; `/healthz` and `/readyz` work.
+- `EVAL_MODE` off by default; on in the evaluation deployment (backend and web).
+- Eval harness green against the deployment.
+- `docs/deployment-report.md` filled in (V1–V14 pass).
+- Production bundle contains no evaluation hooks (CI check).
+- Six-browser, offline, crash-recovery, restore, permission matrix, AI tests pass.
+- Benchmark report recorded.
+- README includes setup, architecture, env, test commands, deployed URLs, known limitations.

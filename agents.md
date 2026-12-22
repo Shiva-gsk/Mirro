@@ -1,106 +1,99 @@
 # Mirro — Engineering Constitution
 
 ## Mission
-Build a reliable, realtime collaborative whiteboard with an AI facilitator. Correctness, security, recoverability, and predictable integration take priority over visual polish.
+Build a reliable, realtime collaborative whiteboard with an AI facilitator, scored by an automated grader plus review. Correctness, security, recoverability and predictable integration come before polish, but every mandatory feature must be usable end to end.
 
-## Baseline decisions
-- Frontend: React + TypeScript.
-- Canvas: Konva (React-Konva) for the first implementation; keep rendering behind an adapter so it can be replaced.
-- CRDT: Yjs.
-- Realtime: Node.js + TypeScript + Hocuspocus (or a thin Yjs WebSocket server if Hocuspocus constraints require it).
-- API: Node.js + TypeScript + Fastify.
-- Persistence: PostgreSQL.
-- Cross-instance coordination and job queue: Redis + BullMQ.
-- AI worker: Python, accessed through a versioned internal job contract.
-- Local development: Docker Compose.
-- Monorepo package manager: pnpm for JS/TS; Python dependency management is owned by the AI service.
+## Baseline decisions (changes need an ADR in `docs/decisions/`)
+- Frontend: React + TypeScript + Vite, deployed on Vercel. Canvas: Konva behind a renderer adapter.
+- CRDT: Yjs. Realtime: Hocuspocus inside the backend process.
+- Backend: one Node + TypeScript + Fastify process (`services/backend`) with modules `api`, `realtime`, `gateway`, `ai`. Deployed to an always-on container host (ADR-0002).
+- Persistence: PostgreSQL (Neon/Supabase). Redis only for the two-instance bonus.
+- AI: TypeScript, OpenAI-compatible provider (OpenRouter default) (ADR-0003).
+- Monorepo: pnpm workspaces. One copy of `yjs` in the whole workspace (use `pnpm.overrides`; duplicate Yjs causes subtle bugs).
+- Local dev: Docker Compose (backend + postgres). No Dockerfile for the web app.
 
-Any change to these choices requires an ADR in `docs/decisions/` before implementation.
+## Repository ownership
+- `apps/web/**` — canvas and UI.
+- `services/backend/src/api/**` — REST, auth, comments, notifications, eval routes.
+- `services/backend/src/realtime/**` — Yjs docs, WebSocket auth, validation and normalization, persistence, compaction.
+- `services/backend/src/gateway/**` — MutationGateway.
+- `services/backend/src/ai/**` — job runner, provider, proposals, layout, fallback applier. The worker part never imports `gateway` or `realtime` (lint-enforced).
+- `packages/contracts/**` — zod schemas + generated types for REST, AI proposals, events.
+- `packages/board-schema/**` — object validation, defaults, templates, `objectsToSvg`.
+- `packages/crdt-client/**` — browser provider, IndexedDB, undo helpers.
+- `infra/**` — Dockerfile, compose, migrations, `vercel.json`, deploy config.
+- `tests/**` — acceptance, eval-harness, concurrency, offline, permissions, performance.
+
+The integrator owns `packages/**`, `docs/**` and cross-module integration. Other agents propose **additive** contract changes by PR; breaking changes need an ADR.
 
 ## Non-negotiable invariants
-1. A board has one canonical logical state: its Yjs document.
-2. Browser, REST, and AI-originated board mutations must enter the same authorized CRDT mutation pipeline.
-3. PostgreSQL is the durable recovery source. Redis Pub/Sub is not durable storage.
-4. Presence/cursors are ephemeral and must not be persisted as board content.
-5. Every object has a stable ID. Array position is never identity.
-6. Server-side authorization is authoritative. Client UI restrictions are convenience only.
-7. An acknowledged mutation must meet the durability contract documented in `crdt-design.md`.
-8. AI output is untrusted input and must be schema-validated and permission-checked before application.
-9. Historical restore creates a new current-state mutation; it does not rewind or replace the live CRDT document.
-10. No agent may silently change a shared contract.
+1. A board's canonical state is its Yjs document.
+2. Writers: browser owner/editor updates over WebSocket (validated before apply), and gateway commands for REST, AI fallback, revert and restore (ADR-0001). There is no other write path; no second object store.
+3. PostgreSQL is the recovery source. Redis is never durable.
+4. Presence/cursors are ephemeral and never persisted.
+5. Object identity is the stable ID; array position or z-order is never identity.
+6. Server-side authorization is authoritative. Viewer/commenter WebSocket connections are read-only.
+7. Durability contract D1–D5 in ADR-0001 holds. "Saved" is shown only after the commit ack. Gateway writes are never visible before commit. No inverse-edit rollback.
+8. AI output is untrusted: zod-validate, semantic-validate, permission-check, and cap sizes before application.
+9. Version restore is a new compensating transaction, never a document swap.
+14. Unsaved user work is never deleted without first saving a recovery copy (ADR-0001 §6).
+10. No agent silently changes a shared contract.
+11. Editor WebSocket updates are accepted only through the validation in ADR-0001 §2; the order of validate, apply, commit and ack follows ADR-0001 §4.
+12. The AI worker has no write path to board state: no gateway import, a least-privilege DB role, and every application of a proposal follows ADR-0004 (claim, fallback, deterministic IDs).
+13. Evaluation-only UI hooks exist only in builds with `VITE_EVAL_MODE=true` and activate only when the backend reports `eval_mode: true`.
 
-## Repository and ownership
-- `apps/web/**`: canvas and collaboration UI.
-- `services/api/**`: auth, workspace/board metadata, comments, notifications, evaluation routes.
-- `services/realtime/**`: Yjs document lifecycle, WebSocket sync, awareness, mutation gateway, persistence integration.
-- `services/ai-worker/**`: AI job execution and structured proposals. It does not write board state directly.
-- `packages/contracts/**`: shared API/AI/event schemas and generated TypeScript types.
-- `packages/board-schema/**`: canonical board object validation and defaults.
-- `packages/crdt-client/**`: browser-side Yjs provider, IndexedDB persistence, undo helpers.
-- `infra/**`: Docker, migrations, deployment configuration.
-- `tests/**`: cross-service acceptance, concurrency, offline, permissions, and performance tests.
+## Evaluation compatibility (grader-facing; highest risk of silent point loss)
+- The four hooks (`POST /api/eval/session`, `GET/POST /api/boards/{id}/objects`, `PATCH .../objects/{id}`) keep their exact shapes. See `api-contract.md` §2.
+- Hooks must work with only the documented fields. Defaults fill the rest. Unknown fields are stripped, not rejected.
+- No 429s for eval-scoped tokens under the grader's concurrency.
+- Hooks write through the gateway so open browsers see changes live; WebSocket edits are visible via GET.
+- `EVAL_MODE` and `VITE_EVAL_MODE` default off; both on in the evaluation deployment.
+- The web app exposes the eval test hooks in `ui-spec.md` §4 only in builds with `VITE_EVAL_MODE=true` (and only when the backend reports `eval_mode`). CI proves the normal bundle contains none of them.
 
-The architect/integrator owns `packages/**`, architecture docs, and cross-service integration. Agents must request changes to shared contracts rather than independently editing them.
+## Standing rules (apply to every task)
+1. **Trace to the checklist.** Every task states which row of the scoring table / requirement ID it serves (`backlog.md` matrix). Don't build unscored extras before the core is done.
+2. **Contracts first.** Code against `packages/contracts`, not against another agent's code.
+3. **Vertical slices.** Each merge leaves `main` deployable and the eval harness green.
+4. **Deploy early, test the deployment.** The grader uses the live URL. Run `tests/eval-harness` against the deployed environment each phase.
+5. **Failure-first testing.** For each feature, write the unauthorized, malformed, offline, and crash-recovery cases before polishing the happy path.
+6. **Performance budgets from day one.** Seed a 2,000-object board; track cold load, frame time and update latency in CI. Never trade correctness for a benchmark.
+7. **Distrust client, AI and Redis.** Validate at every boundary.
+8. **No hidden state.** Ephemeral (cursors, selection) and durable (objects) data stay separate.
+9. **Timebox spikes and cut early.** If a task exceeds its estimate by 2x, stop and report; the integrator decides to cut or re-scope.
+10. **Small PRs, one concern each**, with tests. Reviewer checks the diff, not the summary.
+11. **Reproducible setup.** `pnpm i && docker compose up` works from a clean clone; `.env.example` is complete; a seed script creates demo data.
+12. **Observability minimum.** Request/correlation IDs in logs; counters for accepted/rejected updates, reconnects, persistence latency, AI job state. Never log tokens or board content.
 
 ## Development rules
-- Read the relevant architecture and contract documents before coding.
-- Use strict TypeScript. Avoid `any`; validate all untrusted input at boundaries.
-- Keep modules cohesive and dependencies one-directional.
-- Use migrations for schema changes; never mutate production schema manually.
-- Do not commit secrets, local databases, generated build output, or real user data.
-- Do not leave mock implementations in production paths.
-- Add tests with every feature and bug fix.
-- Log structured metadata, never bearer tokens, share tokens, or private board content by default.
-- Every async job has an ID, state, timestamps, retry policy, and failure reason safe for clients.
-- Make retries idempotent.
-
-## Board mutation rules
-- The canonical board state is a Yjs document with named shared types defined in `crdt-design.md`.
-- Mutations must be validated by the server against the authenticated principal and current board role.
-- The REST evaluation endpoints must call the same mutation gateway used by realtime clients.
-- Do not accept arbitrary client-authored raw Yjs updates as trusted merely because Yjs can merge them. The server must enforce authorization and object-level constraints. Prefer command-based mutation for protected operations.
-- Use Yjs Awareness for cursors and transient selection presence.
-- Group drag/resize operations into sensible transactions; do not persist every raw pointer event.
-- Do not persist cursor updates or high-frequency ephemeral telemetry.
-
-## Security rules
-- Authenticate every API request and WebSocket handshake.
-- Authorize every board operation server-side.
-- Recheck or invalidate active sessions when membership/role changes.
-- Enforce object type, numeric bounds, text limits, payload size, and rate limits.
-- Use cryptographically random share tokens; store only hashes; support expiry and revocation.
-- Never trust user IDs, roles, board IDs, or ownership claims supplied by clients without resolving them server-side.
-- Protect AI job creation and result application with board-level permissions.
-- Treat model output and imported content as untrusted.
-
-## Performance rules
-- Acceptance target: 2,000-object board initial load under 2 seconds in the defined benchmark environment.
-- Use viewport culling and spatial indexing when justified by profiling.
-- Avoid whole-board React rerenders for individual object or cursor changes.
-- Batch persistence and network updates without violating the durability contract.
-- Measure cold load, warm load, interaction latency, frame time, and memory.
-- Never trade away convergence or authorization correctness for a benchmark.
+- Strict TypeScript, no `any`; zod validation at every boundary.
+- Migrations for every schema change; no manual schema edits.
+- No secrets, local DBs, or build output in git (the repo is public). No real user data.
+- No mock implementations in production paths; fakes live under `tests/` and are injected by config.
+- Retries are idempotent (`requestId`, deterministic AI object IDs).
+- Group drag/resize into one transaction; do not persist per-pointer-event updates.
+- Build incrementally, by maintaining a clear progress file, and make sure the changes are commited to git per feature.
+## Git rules
+- The public GitHub repo is created only after the brief unlocks. Work before then stays local or in docs.
+- Trunk-based: short-lived branches, squash-merge, conventional commit messages, CI required.
+- Commit history should tell the story (spike -> slice -> feature -> hardening). No giant "everything" commits.
 
 ## Definition of done
-A task is done only when:
-- Acceptance criteria are met.
-- Unit and relevant integration tests pass.
-- Error and unauthorized paths are tested.
-- Shared contracts and docs are updated.
-- Observability is sufficient to diagnose failures.
-- No unrelated files or agent-owned areas were modified.
-- The handoff reports files changed, commands run, test results, known limitations, and follow-up risks.
+- Acceptance criteria met; unit + integration tests pass; error and unauthorized paths tested.
+- Contracts and docs updated; ADR written if a decision changed.
+- Eval harness still green.
+- No unrelated files or other agents' areas modified.
+- Handoff report delivered.
 
 ## Agent handoff template
-Every agent must report:
-1. Scope completed.
-2. Important design decisions.
+1. Scope completed (task IDs).
+2. Design decisions and deviations.
 3. Files changed.
-4. Contracts added/changed.
-5. Tests run and exact results.
+4. Contracts added/changed (additive?).
+5. Commands run and exact test results.
 6. Manual verification steps.
-7. Known limitations and risks.
-8. Any work blocked on another agent.
+7. Known limitations/risks.
+8. Blocked-on items.
+
 
 ## Priority order
-Correctness → security → durability/recovery → integration → performance → usability polish.
+Correctness -> security -> durability -> eval compatibility -> integration -> performance -> polish.

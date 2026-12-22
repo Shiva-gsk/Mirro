@@ -1,149 +1,71 @@
-# Mirro — Data Model
+# Mirro — Data Model (v4)
 
 ## 1. Conventions
-- PostgreSQL is the durable metadata and CRDT persistence store.
-- UUID primary keys unless otherwise stated.
-- All timestamps are UTC `timestamptz`.
-- Foreign keys and indexes are mandatory for relational integrity.
-- Secrets and share tokens are never stored in plaintext.
-- Board object state is stored in Yjs snapshots/updates; relational tables do not become a competing object store.
+- PostgreSQL is the durable store for metadata and CRDT persistence. Board objects live only in Yjs state (snapshots/updates/versions); relational tables never become a second object store.
+- UUID primary keys unless stated. All timestamps `timestamptz` (UTC).
+- Foreign keys and indexes mandatory. Secrets and tokens are stored only as hashes.
+- Migrations: forward-only, one per change, run from an empty database in CI.
 
-## 2. Entities
+## 2. Identity and access
 
 ### users
-| Column | Type | Notes |
-|---|---|---|
-| id | uuid PK | |
-| email | citext unique | normalized |
-| display_name | text | bounded |
-| password_hash / auth_provider fields | text | depends on auth implementation |
-| created_at | timestamptz | |
-| updated_at | timestamptz | |
+`id uuid PK`, `email citext unique null` (null for guests/eval), `display_name text`, `password_hash text null` (argon2id), `is_guest bool default false`, `is_system bool default false`, `created_at`, `updated_at`.
+Seed one system user "Mirro AI" with a fixed UUID (author of AI comments).
 
-### workspaces
-| Column | Type | Notes |
-|---|---|---|
-| id | uuid PK | |
-| name | text | |
-| created_by | uuid FK users | |
-| created_at | timestamptz | |
-
-### workspace_members
-| Column | Type | Notes |
-|---|---|---|
-| workspace_id | uuid FK | composite PK |
-| user_id | uuid FK | composite PK |
-| role | text | workspace-level admin/member if needed |
-| joined_at | timestamptz | |
-
-Board roles are stored separately because a workspace member may have different board permissions.
-
-### boards
-| Column | Type | Notes |
-|---|---|---|
-| id | uuid PK | |
-| workspace_id | uuid FK | |
-| name | text | |
-| created_by | uuid FK users | |
-| schema_version | integer | |
-| created_at | timestamptz | |
-| updated_at | timestamptz | |
-| deleted_at | timestamptz nullable | soft delete |
-
-### board_members
-| Column | Type | Notes |
-|---|---|---|
-| board_id | uuid FK | composite PK |
-| user_id | uuid FK | composite PK |
-| role | owner/editor/commenter/viewer | |
-| added_by | uuid FK users | |
-| created_at | timestamptz | |
-
-Constraint: exactly one active owner per board initially. Ownership transfer must be transactional.
-
-### board_share_links
-| Column | Type | Notes |
-|---|---|---|
-| id | uuid PK | |
-| board_id | uuid FK | |
-| token_hash | bytea unique | hash of random token |
-| role | editor/commenter/viewer | owner links prohibited |
-| expires_at | timestamptz nullable | |
-| revoked_at | timestamptz nullable | |
-| created_by | uuid FK users | |
-| created_at | timestamptz | |
-
-### board_updates
-| Column | Type | Notes |
-|---|---|---|
-| id | uuid PK | update record ID |
-| board_id | uuid FK | |
-| update_id | text | deduplication key |
-| sequence | bigint | per-board monotonic sequence |
-| payload | bytea | encoded Yjs update |
-| origin | text | user/ai/restore/eval |
-| actor_id | uuid nullable | |
-| created_at | timestamptz | |
-
-Unique indexes: `(board_id, sequence)` and `(board_id, update_id)`.
-
-### board_snapshots
-| Column | Type | Notes |
-|---|---|---|
-| id | uuid PK | |
-| board_id | uuid FK | |
-| covered_sequence | bigint | update log checkpoint |
-| state | bytea | encoded Yjs state |
-| state_hash | text | integrity/debugging |
-| created_at | timestamptz | |
-| created_by | uuid nullable | compactor/system |
-
-Index `(board_id, covered_sequence DESC)`.
-
-### board_versions
-| Column | Type | Notes |
-|---|---|---|
-| id | uuid PK | |
-| board_id | uuid FK | |
-| snapshot_id | uuid nullable FK | |
-| covered_sequence | bigint | |
-| label | text nullable | |
-| created_by | uuid FK users | |
-| created_at | timestamptz | |
-| kind | text | checkpoint/manual/restore |
-
-A version must reference a reproducible state. If it references a sequence, the required updates must be retained.
-
-### comments
-| Column | Type | Notes |
-|---|---|---|
-| id | uuid PK | |
-| board_id | uuid FK | |
-| object_id | text nullable | CRDT object ID |
-| parent_comment_id | uuid nullable FK comments | thread |
-| author_id | uuid FK users | |
-| body | text | bounded |
-| resolved_at | timestamptz nullable | |
-| created_at | timestamptz | |
-| updated_at | timestamptz | |
-
-### comment_mentions
-| Column | Type | Notes |
-|---|---|---|
-| comment_id | uuid FK | composite PK |
-| mentioned_user_id | uuid FK | composite PK |
-| created_at | timestamptz | |
-
-### notifications
+### auth_tokens
 | Column | Type | Notes |
 |---|---|---|
 | id | uuid PK | |
 | user_id | uuid FK | |
-| type | text | mention/comment/share |
-| resource_id | uuid/text | |
-| payload | jsonb | minimal display metadata |
-| read_at | timestamptz nullable | |
+| token_hash | bytea unique | SHA-256 of a 256-bit random token |
+| kind | text | `session` / `eval` |
+| board_id | uuid null FK | set for `eval` tokens: token only works for that board |
+| expires_at | timestamptz | session 7 d; eval 7 d |
+| revoked_at | timestamptz null | |
 | created_at | timestamptz | |
+The same table backs REST bearer auth and WebSocket auth.
+
+### workspaces / workspace_members
+`workspaces(id, name, created_by, created_at)`; `workspace_members(workspace_id, user_id, role owner|admin|member, joined_at)` composite PK.
+**Access rule:** board access comes only from `board_members`. Workspace membership alone grants no board access. The board owner (or workspace owner/admin) can add workspace members to a board with a role.
+
+### boards
+`id, workspace_id FK, name, created_by, last_sequence bigint default 0, created_at, updated_at, deleted_at null`.
+
+### board_members
+`board_id, user_id` composite PK, `role owner|editor|commenter|viewer`, `added_by`, `created_at`. Exactly one owner per board; ownership transfer is transactional.
+
+### board_share_links
+`id, board_id, token_hash bytea unique, role editor|commenter|viewer, expires_at null, revoked_at null, created_by, created_at`.
+Raw token is returned once at creation. Revoking a link does not remove members who already joined; the owner removes members separately.
+
+## 3. CRDT persistence
+
+### board_updates
+`id uuid PK, board_id FK, update_id text, sequence bigint, payload bytea, origin text (user|ai|restore|eval), actor_id uuid null, created_at`.
+Unique `(board_id, sequence)` and `(board_id, update_id)`. `update_id` is the SHA-256 of the bytes for WebSocket updates; the writer filters existing IDs before allocating sequences (ADR-0001 O3).
+
+### board_snapshots
+`id, board_id, covered_sequence bigint, state bytea, encoding text ('raw'|'gzip'), raw_bytes int, state_hash text (hash of the **uncompressed** state), created_at, created_by null`. Index `(board_id, covered_sequence DESC)`.
+
+### board_versions
+`id, board_id, state bytea, encoding text ('raw'|'gzip'), raw_bytes int, state_hash, covered_sequence bigint (informational), label null, kind checkpoint|manual|restore_backup, created_by null FK users, created_at`.
+A version **owns its full state blob**; it never depends on retained update rows (ADR-0005). Index `(board_id, created_at DESC)`.
+
+## 4. Collaboration
+
+### comments
+`id, board_id, object_id text null, parent_comment_id null FK, author_id FK, body text (<= 4,000), resolved_at null, created_at, updated_at`.
+If the referenced object is later tombstoned, the thread stays visible under "deleted object".
+
+### comment_mentions
+`comment_id, mentioned_user_id` composite PK, `created_at`.
+
+### notifications
+`id, user_id, type mention|comment|share|ai_done, resource_type text, resource_id text, payload jsonb (minimal), read_at null, created_at`.
+Unique `(user_id, type, resource_type, resource_id)` for mentions to make creation idempotent.
+
+## 5. AI
 
 ### ai_jobs
 | Column | Type | Notes |
@@ -151,81 +73,65 @@ A version must reference a reproducible state. If it references a sequence, the 
 | id | uuid PK | |
 | board_id | uuid FK | |
 | requested_by | uuid FK users | |
-| kind | cluster/diagram/summary | |
-| status | queued/running/succeeded/failed/cancelled | |
-| input | jsonb | validated request |
-| result | jsonb nullable | validated proposal/result |
-| base_sequence | bigint nullable | staleness context |
+| kind | text | cluster / diagram / summary / critique (bonus) |
+| status | text | queued / running / succeeded / failed / cancelled |
 | progress | smallint | 0–100 |
-| error_code | text nullable | safe code |
-| error_message | text nullable | safe message |
-| idempotency_key | text | unique per requester/scope |
-| created_at | timestamptz | |
-| started_at | timestamptz nullable | |
-| completed_at | timestamptz nullable | |
+| stage | text null | human-readable stage |
+| input | jsonb | validated request |
+| proposal | jsonb null | validated proposal (see ai-spec) |
+| apply_state | text | none / pending / claimed / server_applying / applied / reverted / skipped / failed (ADR-0004) |
+| claim_token | uuid null | fencing token for the client claim |
+| claim_expires_at | timestamptz null | client lease (10 s) |
+| applied_via | text null | client / server |
+| applied_at | timestamptz null | |
+| locked_by | text null | worker lease owner |
+| lock_expires_at | timestamptz null | worker lease (30 s, heartbeat every 10 s) |
+| cancel_requested | bool default false | |
+| error_code, error_message | text null | safe values only |
+| idempotency_key | text | unique `(requested_by, board_id, idempotency_key)` |
+| attempts | smallint default 0 | |
+| created_at, started_at, completed_at, updated_at | timestamptz | |
+Queue pull: `SELECT ... WHERE status='queued' FOR UPDATE SKIP LOCKED`.
 
-## 3. Board object schema
+## 6. Audit
+`audit_log(id, board_id null, actor_id null, action text, payload jsonb, created_at)` for role changes, share-link create/revoke, board delete, version restore, AI revert.
 
-Canonical logical TypeScript shape:
+## 7. Board object schema (logical)
+Authoritative definition: `crdt-design.md` §2 and `packages/board-schema`.
 
 ```ts
-type BoardObjectType =
-  | "sticky" | "rect" | "ellipse"
-  | "text" | "connector" | "frame";
-
+type BoardObjectType = "sticky"|"rect"|"ellipse"|"text"|"connector"|"frame";
 interface BoardObject {
-  id: string;
-  type: BoardObjectType;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+  id: string; type: BoardObjectType;
+  x: number; y: number; w: number; h: number; z: number;
   text?: string;
-  style?: {
-    fill?: string;
-    stroke?: string;
-    strokeWidth?: number;
-    fontSize?: number;
-    fontFamily?: string;
-    textColor?: string;
-    cornerRadius?: number;
-  };
-  parentId?: string;
-  sourceId?: string;
-  targetId?: string;
-  sourceAnchor?: string;
-  targetAnchor?: string;
-  createdBy: string;
-  createdAt: number;
-  updatedBy: string;
-  updatedAt: number;
+  style?: { fill?: string; stroke?: string; strokeWidth?: number; fontSize?: number;
+            fontFamily?: string; textColor?: string; cornerRadius?: number; endArrow?: boolean };
+  parentId?: string; sourceId?: string; targetId?: string;
+  sourceAnchor?: string; targetAnchor?: string;
+  deleted?: boolean; deletedAt?: number;
+  createdBy?: string; createdAt?: number;
 }
 ```
-
-The test hook requires `id`, `type`, `x`, `y`, `w`, `h`, and `text` where applicable. Extra fields may be returned but must not break the required response shape.
+Eval GET returns at least `id,type,x,y,w,h,text` for non-deleted objects, ordered by `z` then `id`.
 
 ### Validation defaults
-- Coordinates: finite numbers within an agreed world-coordinate limit, initially ±1,000,000.
-- Width/height: finite, positive, initially max 100,000.
-- Text: max 20,000 Unicode characters for object text; lower limits may apply per type.
-- Object type: exact enum only.
-- Style: allowlisted keys and validated values.
-- Unknown fields: reject or strip consistently; document the choice.
-- Connectors: source/target references must be valid or explicitly dangling.
-- Frame parent: must exist and cannot create a cycle.
+- `x,y` in ±1,000,000; non-connector `w,h` in (0, 100000]; connector `w,h` in ±100000.
+- `text` <= 20,000 chars (sticky <= 2,000 recommended in UI); style keys allowlisted; colors match `#RRGGBB(AA)` or named allowlist.
+- Unknown fields: **stripped** on REST/gateway; dropped by repair on WebSocket path.
+- Object count per board <= 10,000.
 
-## 4. Indexing
-- `boards(workspace_id, updated_at DESC)`
-- `board_members(user_id, board_id)`
-- `board_updates(board_id, sequence)`
-- `board_snapshots(board_id, covered_sequence DESC)`
-- `comments(board_id, object_id, created_at)`
-- `notifications(user_id, read_at, created_at DESC)`
-- `ai_jobs(board_id, created_at DESC)`
-- Unique idempotency index on appropriate AI job scope.
+## 8. Indexes
+`boards(workspace_id, updated_at DESC)`, `board_members(user_id, board_id)`, `board_updates(board_id, sequence)`, `board_snapshots(board_id, covered_sequence DESC)`, `board_versions(board_id, created_at DESC)`, `comments(board_id, object_id, created_at)`, `notifications(user_id, read_at, created_at DESC)`, `ai_jobs(board_id, created_at DESC)`, `ai_jobs(status, created_at)`, `auth_tokens(token_hash)`.
 
-## 5. Migration rules
-- Every schema change has a migration.
-- Migrations must be safe to run more than once where tooling permits.
-- Use expand/contract for breaking schema changes.
-- Do not delete old update records until snapshot and version retention guarantees are satisfied.
+## 9. Eval data
+`POST /api/eval/session` creates a workspace, a board, four users (`eval-<session>-<role>@eval.invalid`), `board_members`, and four `eval` tokens scoped to the board. Eval data older than 7 days may be purged by a scheduled cleanup.
+
+## 10. Retention and compression
+Defaults are env-configurable (`env.md`).
+- **Compression:** snapshot and version blobs are stored `gzip` (Node `zlib`) with `raw_bytes` recorded; `state_hash` is always over the uncompressed state so integrity checks do not depend on the codec. Update-log payloads stay raw (small).
+- **Snapshots:** keep the latest `SNAPSHOT_KEEP` (default 3) per board; older snapshots are deleted after a newer one commits **and passes verification** (`crdt-design.md` §9). A version never relies on a snapshot row (it owns its blob).
+- **Update log:** after a snapshot with `covered_sequence = N` commits, delete rows with `sequence <= N - UPDATE_TAIL_KEEP` (default 1,000 retained for debugging/catch-up). Never delete rows above the oldest retained snapshot's `covered_sequence`.
+- **Versions:** keep the latest `VERSION_AUTO_KEEP` (default 50) auto checkpoints and drop auto checkpoints older than `VERSION_AUTO_MAX_AGE_DAYS` (30). Skip creating a checkpoint if `state_hash` equals the previous version's. Manual and `restore_backup` versions are kept until the board is deleted, capped at 100 per board (oldest `restore_backup` pruned first, with an audit record).
+- **Budgets:** log `board_storage_bytes` per board; warn at `BOARD_STORAGE_WARN_BYTES` (default 25 MB). Eval boards and data are purged after 7 days. Measure real snapshot size in spike S2 before sizing the managed database tier.
+- **Jobs:** run retention in the compaction transaction boundary (after snapshot commit), never concurrently with a read that needs the rows.
