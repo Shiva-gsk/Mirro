@@ -46,8 +46,8 @@ These were additive or clarifying only.
 
 | Phase | Scope | Status |
 |---|---|---|
-| Docs | Engineering constitution, architecture, contracts, ADRs | Reviewed; decisions above accepted |
-| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | Not started |
+| Docs | Engineering constitution, architecture, contracts, ADRs | Reviewed; decisions applied; T0.1 planned |
+| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | T0.1 planned; rest not started |
 | Phase 1 | Backend skeleton, realtime, auth, eval hooks + gateway, web skeleton, eval harness, validation, persistence queue, recovery | Not started |
 | Phase 2 | Canvas tools, connectors/frames, pan/zoom, undo, presence, concurrency, compaction/retention | Not started |
 | Phase 3 | Offline, versions/history, comments, sharing/roles, journal/reapply | Not started |
@@ -56,8 +56,8 @@ These were additive or clarifying only.
 
 ## 6. Immediate next steps
 
-1. Review the applied `docs/**` diff; the corrections are in place, so no further doc action is required before scaffolding.
-2. Start T0.1: pnpm workspace scaffold, strict TypeScript, lint, CI skeleton, single-Yjs override and `.env.example`.
+1. Confirm the T0.1 seams in `docs/plans/T0.1-monorepo-scaffold.md`, then implement T0.1 slice by slice with the `tdd` and `code-review-and-quality` skills.
+2. Start T0.2: `packages/contracts` + `packages/board-schema` via TDD.
 3. Start S1 (Hocuspocus spike) first; ADR-0001 depends on the `beforeHandleMessage` veto and save-ack hooks.
 4. Freeze contracts at v1 after S1–S5 report.
 
