@@ -97,3 +97,19 @@ Keep entries short. Do not include secrets, tokens or real board content.
 - **Fix / solution:** Changed the test to reject a genuinely invalid `z` (`"high"`). Proposal variants are built from a shared shape object with per-kind `strictObject` + `superRefine` instead of `.omit()` on refined schemas; `strictBoardObjectDraftSchema` is defined as its own strict schema for gateway/AI creates.
 - **Evidence:** `packages/contracts/test/ai.test.ts` and `packages/board-schema/test/inputs.test.ts` pass; Zod probe confirmed strict/undefined behavior.
 - **Follow-up:** Test schema boundaries with the actual Zod parse result, not assumptions about strictness; do not call `.omit()`/`.extend()` after adding refinements.
+
+### 2026-12-22 — PostgreSQL roles are cluster-global while migrations are per-database
+- **Area:** `infra/migrations/001_initial.sql`, `tests/migrations/helpers.mjs`, T0.3
+- **Symptom / problem:** Re-running migration 001 against a second fresh test database failed with `role "mirro_ai" already exists`; roles live at cluster scope, not inside a database.
+- **Root cause:** A plain `CREATE ROLE` in a per-database migration collides on shared clusters (local containers, CI and managed providers with pre-provisioned roles).
+- **Fix / solution:** Create `mirro_ai` inside a `DO` block only when `pg_roles` has no such role; grants stay in the migration because objects and privileges are per-database. The role is created `LOGIN` without a password; deployment provisioning sets its password outside git.
+- **Evidence:** `tests/migrations/migrations.test.mjs` runs against a freshly created database on the same container per invocation and passes repeatedly.
+- **Follow-up:** Any future role creation in a migration must tolerate an existing cluster-global role; never reset a password from a committed migration.
+
+### 2026-12-22 — Negative PostgreSQL assertions abort the transaction
+- **Area:** `tests/migrations/helpers.mjs`, T0.3 test harness
+- **Symptom / problem:** A failed statement inside a `node:test` transaction aborts it, so subsequent negative checks or cleanup queries fail with `current transaction is aborted`; leaving a failed test's pooled client open also poisoned later tests.
+- **Root cause:** PostgreSQL transactions enter an error state after any statement error until rollback.
+- **Fix / solution:** `queryFails()` wraps each expected failure in a `SAVEPOINT` and `ROLLBACK TO SAVEPOINT`; `mirro_ai` permission tests always roll back in `finally` before releasing the pool client.
+- **Evidence:** 16/16 migration tests pass, and the privilege mutation (`GRANT SELECT ON users`) produced clean expected failures without cascading connection errors.
+- **Follow-up:** Keep all negative SQL assertions behind savepoints; never release a client without ending its transaction.

@@ -47,7 +47,7 @@ These were additive or clarifying only.
 | Phase | Scope | Status |
 |---|---|---|
 | Docs | Engineering constitution, architecture, contracts, ADRs | Reviewed; decisions applied; T0.1 planned |
-| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | T0.1, T0.2 done; rest not started |
+| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | T0.1, T0.2, T0.3 done; T0.4 and S1–S5 not started |
 | Phase 1 | Backend skeleton, realtime, auth, eval hooks + gateway, web skeleton, eval harness, validation, persistence queue, recovery | Not started |
 | Phase 2 | Canvas tools, connectors/frames, pan/zoom, undo, presence, concurrency, compaction/retention | Not started |
 | Phase 3 | Offline, versions/history, comments, sharing/roles, journal/reapply | Not started |
@@ -74,14 +74,22 @@ These were additive or clarifying only.
 - Review: five-axis review approved; mutation check on `safeRead` width clamp failed the expected test; fixed overflow idempotence, shared linear cycle breaking, trimmed blank diagram prompts, and constrained AI job proposals to pending/claimed states.
 - Verification: `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` pass.
 
-## 8. Immediate next steps
+## 8. T0.3 closeout (done)
 
-1. T0.3 migrations (PostgreSQL schema from `docs/data-model.md`) and T0.4 eval build-integrity CI.
-2. Start spikes S1–S5 (Hocuspocus veto/save-ack, persistence/compaction, Yjs updates, AI worker isolation/fake provider, eval perf) per `docs/backlog.md`.
-3. T1.4/T1.7 build backend/gateway on these contracts; do not add a second write path.
+- `infra/migrations/001_initial.sql`: all 15 domain tables from `docs/data-model.md`, `citext`, fixed system user `00000000-0000-4000-8000-000000000001`, constraints/indexes, `mirro_ai` least-privilege role (SELECT on boards/snapshots/updates/members; SELECT+UPDATE on ai_jobs; no other table access).
+- `infra/migrations/apply.mjs`: transactional forward-only runner with `schema_migrations`, checksum verification, partial-failure rollback; root scripts `db:migrate` and `test:migrations`; `infra/docker-compose.yml` postgres:16.
+- `tests/migrations`: 16 `node:test` checks against a fresh PostgreSQL 16 database (ephemeral Docker by default, `TEST_DATABASE_URL` in CI); CI `migrations` job added.
+- Review: five-axis review approved; mutation checks on a check constraint, an over-broad grant and a missing index each failed the expected test; fixed test transaction cleanup and made role creation cluster-safe.
+- Verification: `pnpm lint`, `pnpm typecheck`, `pnpm test` (102 Vitest + 10 scaffold), `pnpm test:migrations` (16 pass), CLI smoke run green.
+
+## 9. Immediate next steps
+
+1. T0.4 eval build-integrity CI job (normal bundle excludes eval hooks; eval build contains them, with tests proving both).
+2. Start spikes S1–S5 (Hocuspocus veto/save-ack, renderer benchmark, AI undo, offline/reconnect, deploy verification) per `docs/backlog.md`.
+3. T1.1/T1.4/T1.7 build backend/gateway on these contracts; do not add a second write path.
 4. Freeze contracts at v1 after S1–S5 report; breaking changes need an ADR.
 
-## 9. Open assumptions and risks
+## 10. Open assumptions and risks
 
 - Browser entry URL assumption: `/b/:boardId?token=<token>` (also `#token=`).
 - Backend host, PostgreSQL provider, default OpenRouter model and benchmark environment are not yet confirmed.
