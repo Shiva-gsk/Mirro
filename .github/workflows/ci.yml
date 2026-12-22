@@ -39,3 +39,46 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+  migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: mirro
+          POSTGRES_PASSWORD: mirro
+          POSTGRES_DB: mirro_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mirro -d mirro_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      DATABASE_DIRECT_URL: postgres://mirro:mirro@localhost:5432/mirro_test
+      TEST_DATABASE_URL: postgres://mirro:mirro@localhost:5432/mirro_test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.10
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Apply migrations from an empty database
+        run: pnpm db:migrate
+
+      - name: Test migration constraints and grants
+        run: pnpm test:migrations

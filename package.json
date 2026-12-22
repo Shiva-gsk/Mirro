@@ -11,6 +11,8 @@
     "lint": "eslint .",
     "typecheck": "pnpm build && pnpm -r --if-present typecheck",
     "test": "vitest run && node --test --test-concurrency=1 tests/scaffold",
+    "test:migrations": "node --test --test-concurrency=1 tests/migrations",
+    "db:migrate": "node infra/migrations/apply.mjs",
     "build": "pnpm -r --if-present build"
   },
   "devDependencies": {
@@ -18,6 +20,7 @@
     "@types/node": "^22.20.8",
     "eslint": "^10.17.0",
     "globals": "^17.15.1",
+    "pg": "^8.23.1",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.77.0",
     "vitest": "^5.1.2"

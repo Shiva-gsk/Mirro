@@ -19,3 +19,12 @@ test("CI workflow runs the scaffold quality gates with least privilege", () => {
     assert.ok(workflow.includes(command), `CI workflow is missing: ${command}`);
   }
 });
+
+test("CI applies migrations to an empty PostgreSQL service", () => {
+  const workflow = readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
+
+  assert.match(workflow, /image:\s*postgres:16/);
+  assert.ok(workflow.includes("pnpm db:migrate"));
+  assert.ok(workflow.includes("pnpm test:migrations"));
+  assert.ok(workflow.includes("TEST_DATABASE_URL"));
+});
