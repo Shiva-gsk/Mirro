@@ -28,3 +28,10 @@ test("CI applies migrations to an empty PostgreSQL service", () => {
   assert.ok(workflow.includes("pnpm test:migrations"));
   assert.ok(workflow.includes("TEST_DATABASE_URL"));
 });
+
+test("CI runs the eval build-integrity check", () => {
+  const workflow = readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
+
+  assert.match(workflow, /build-integrity:/);
+  assert.ok(workflow.includes("pnpm test:build-integrity"));
+});

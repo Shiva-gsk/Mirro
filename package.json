@@ -5,13 +5,14 @@
   "type": "module",
   "packageManager": "pnpm@10.34.10",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scripts": {
     "lint": "eslint .",
     "typecheck": "pnpm build && pnpm -r --if-present typecheck",
     "test": "vitest run && node --test --test-concurrency=1 tests/scaffold",
     "test:migrations": "node --test --test-concurrency=1 tests/migrations",
+    "test:build-integrity": "node scripts/check-build-integrity.mjs",
     "db:migrate": "node infra/migrations/apply.mjs",
     "build": "pnpm -r --if-present build"
   },
