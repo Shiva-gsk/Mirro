@@ -56,7 +56,7 @@ Output is a pass/fail report plus timings; keep the latest report in `docs/eval-
 - A snapshot that fails verification prunes nothing.
 - Version create/list/preview/restore while clients are connected; restore is a new update; pre-restore backup version exists; restore can itself be undone via the backup.
 - Delete-then-restore keeps IDs; deleted objects never reappear from stale patches.
-- **Ordering (ADR-0001 §4):** fail a gateway commit while a second client edits the same field -> 503, the second client's value survives, peers never see the failed value, and the next gateway write converges on all replicas; lose the connection during `COMMIT` -> no divergence after recovery; re-send an already committed update -> batch succeeds, no gap; sequences are gap-free in commit order with two writers hitting one board (run against two backend processes); compaction under concurrent writes never misses a sequence; kill the backend between broadcast and commit -> reconnecting clients restore the update; peers' dependent edits resolve.
+- **Ordering (ADR-0001 §4):** fail a gateway commit while a second client edits the same field -> 503, the second client's value survives, peers never see the failed value, and the next gateway write converges on all replicas; lose the connection during `COMMIT` -> no divergence after recovery; re-send an already committed update -> batch succeeds, no gap; sequences are gap-free in commit order with two writers hitting one board (run against two backend processes in S1/CI; production remains single-instance per ADR-0001); compaction under concurrent writes never misses a sequence; kill the backend between broadcast and commit -> reconnecting clients restore the update; peers' dependent edits resolve.
 - **Retention and compression:** gzip round-trip equals the original state hash; pruning never deletes rows needed above the oldest retained snapshot; versions survive snapshot deletion; load time from a compressed snapshot measured; storage per board with 50 versions recorded.
 
 ## 8. Canvas tests
@@ -72,6 +72,7 @@ Create board/object comments; reply; resolve/reopen; mention a member; reject no
 Record environment (CPU, RAM, browser, network, backend region, DB region) before claiming results.
 - Seed 2,000 objects (stickies, shapes, text, connectors, frames) with `pnpm seed:board2000`.
 - Measure with Playwright: cold load to interactive canvas (`window.__mirro.getObjects().length === 2000` and first paint), warm load, frame time during scripted pan/zoom (CDP tracing), memory, API p50/p95, WebSocket update latency, persistence latency.
+- Run the benchmark against an eval-enabled build/backend (the only build exposing `window.__mirro`) and record that condition plus hook/DOM-mirror overhead. The normal production bundle remains hook-free (`agents.md` invariant 13).
 - Report **local** and **deployed** numbers separately. Target: deployed cold load < 2 s from a typical network. Do not claim compliance from unit tests.
 - Budget checks run in CI on main with a generous threshold to catch regressions.
 

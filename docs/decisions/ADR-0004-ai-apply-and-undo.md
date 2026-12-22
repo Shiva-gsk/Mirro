@@ -1,6 +1,6 @@
 # ADR-0004 — AI job lifecycle, claiming, fallback apply, idempotency, revert
 
-Status: Accepted (rev 3). Validate in spike S3.
+Status: Accepted (rev 4). Validate in spike S3.
 
 ## Problem
 Brief: AI results must land as a normal CRDT edit, synced to everyone, and undoable. A server-applied transaction arrives at the requester as a remote update that their `UndoManager` does not track, so Ctrl+Z would do nothing. We also need exactly-once application despite retries, lost responses, crashed workers, multiple tabs and a closed browser.
@@ -31,7 +31,7 @@ UPDATE ai_jobs SET apply_state='claimed', claim_token=gen_random_uuid(),
        claim_expires_at=now()+interval '10 seconds', updated_at=now()
 WHERE id=$job AND requested_by=$user AND status='succeeded'
   AND (apply_state='pending' OR (apply_state='claimed' AND claim_expires_at < now()))
-RETURNING claim_token, claim_expires_at, proposal;
+RETURNING claim_token, claim_expires_at AS lease_expires_at, proposal;
 ```
 Before returning, re-check board role (owner/editor). The client applies only if >= 3 s of lease remain; otherwise it re-claims or leaves it to the fallback.
 
@@ -55,7 +55,7 @@ WHERE status='succeeded' AND (
    OR (apply_state='server_applying' AND updated_at < now() - interval '30 seconds'))
 RETURNING *;
 ```
-It then re-checks the requester's role. Inside the board's gateway queue it checks the live doc for the job's marker: if present, it only records `apply_state='applied', applied_via='client'`. Otherwise it applies the proposal through the gateway as one `origin=ai` transaction (same skip-if-exists and expectation rules), writes the marker in that transaction, and sets `apply_state='applied', applied_via='server'`. A crash mid-apply is recovered by the third condition and is safe to re-run because application is idempotent.
+It then re-checks the requester's role. Inside the board's gateway queue it checks the live doc for the job's marker: if present, it records `apply_state='applied'` and sets `applied_via` from `marker.via` (`client` or `server`) without re-applying. Otherwise it applies the proposal through the gateway as one `origin=ai` transaction (same skip-if-exists and expectation rules), writes the marker in that transaction, and sets `apply_state='applied', applied_via='server'`. A crash mid-apply is recovered by the third condition and is safe to re-run because application is idempotent.
 
 ### Why duplicates cannot happen
 - Object IDs are `UUIDv5(job_id, key)`, computed from the proposal; every applier skips IDs that already exist, including tombstoned ones.

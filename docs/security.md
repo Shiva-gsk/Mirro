@@ -65,7 +65,7 @@ Reject NaN/Infinity, out-of-range numbers, unknown types, unsupported style keys
 - AI proposal with unknown IDs, oversize counts, or injected fields rejected.
 - Eval routes return 404 when `EVAL_MODE` is off.
 - Stage 1 rejects: binary/embed/doc content, non-Y.Map nested types, oversized updates.
-- Stage 2 rejects, for new values **and overwrites**: unknown roots and keys, non-finite or out-of-range numbers, oversized strings, changed `type`/`id`/`schemaVersion`/AI markers, updates with missing dependencies.
+- Stage 2 rejects, for new values **and overwrites**: unknown roots and keys, non-finite or out-of-range numbers, oversized strings, and changed `type`/`id`/`schemaVersion`/AI markers. Updates with missing dependencies close with `4409 resync` and are not a rejection/strike (ADR-0001 §2).
 - Stage 3 normalizes: frame cycles, dangling references, object-count overflow.
 - The worker DB role cannot read `users`, `auth_tokens`, comments or notifications.
 - The production web bundle contains no evaluation hooks.

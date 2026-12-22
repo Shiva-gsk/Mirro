@@ -56,7 +56,7 @@ Commands: `object.create`, `object.patch`, `object.delete`, `object.restore`, `o
 
 Each command carries `boardId`, a server-derived principal, `requestId` (idempotency), `origin` (`user|ai|restore|eval`) and a validated payload.
 
-Steps: resolve role -> validate against `board-schema` -> execute on the gateway replica and capture the update -> commit to PostgreSQL with retry -> apply to the live doc (this is when peers receive it) -> return the canonical result. If the commit fails, discard the replica and return 503; there is no inverse edit (ADR-0001 O2). Ordering rules O1–O7 are in ADR-0001. `PATCH` and `delete` on a missing or tombstoned object return 404 and never create it.
+Steps: resolve role -> validate against `board-schema` -> execute on the gateway replica and capture the update -> commit to PostgreSQL with retry -> apply to the live doc (this is when peers receive it) -> return the canonical result. If the commit fails, discard the replica and return 503; there is no inverse edit (ADR-0001 O2). Ordering rules O1–O7 are in ADR-0001. `PATCH` on a missing or tombstoned object returns 404 and never creates it; `delete` is idempotent (tombstoned -> 204, unknown -> 404).
 
 ## 5. Role permissions
 

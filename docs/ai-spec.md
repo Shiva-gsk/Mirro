@@ -16,7 +16,7 @@ Progress stages (polled every 1 s by the client):
 | 85 | planning layout |
 | 100 | ready to apply -> `applied` after apply |
 
-Cancel sets `cancel_requested`; the worker checks between stages and aborts the LLM call via `AbortController`. Provider errors retry up to 2 times with backoff; malformed JSON retries once with a repair prompt. Failures set a safe `error_code` (`PROVIDER_ERROR`, `INVALID_OUTPUT`, `BOARD_EMPTY`, `CANCELLED`).
+Cancel sets `cancel_requested`; the worker checks between stages and aborts the LLM call via `AbortController`. Provider errors retry up to 2 times with backoff; malformed JSON retries once with a repair prompt. Failures set a safe `error_code` (`PROVIDER_ERROR`, `INVALID_OUTPUT`, `BOARD_EMPTY`, `JOB_TIMEOUT`, `CANCELLED`).
 
 ## 2. Reading the board
 The worker rebuilds board state **read-only from the database** (latest snapshot + tail, cached by `covered_sequence`) with its least-privilege role; it never calls the gateway. It records, for each input object, `{id, textHash}` and the `covered_sequence` it read. Only the selected objects (cluster) or non-deleted objects (summary) are read. Input text is truncated per object (500 chars) and in total (60,000 chars for summary).
@@ -79,7 +79,7 @@ Per ADR-0004: the requester's client claims the job (10 s lease, fencing token) 
 - Job creation is idempotent with `Idempotency-Key`.
 
 ## 7. Limits
-Prompt 1,000 chars; 10 jobs/min/user; 3 concurrent jobs/board; `AI_MAX_TOKENS` per call; request timeout 60 s; max 30 diagram nodes; max 12 clusters.
+Prompt 1,000 chars; 10 jobs/min/user; 3 concurrent jobs/board; `AI_MAX_TOKENS` per call; hard job timeout `AI_JOB_TIMEOUT_MS` (default 90 s); max 30 diagram nodes; max 12 clusters.
 
 ## 8. Tests
 - Fake provider returns fixed JSON; assert layout, IDs, patches.

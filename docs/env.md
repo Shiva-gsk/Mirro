@@ -36,7 +36,6 @@ A complete `.env.example` mirroring this table must exist at the repo root. Neve
 | `SNAPSHOT_KEEP` | `3` | Snapshots retained per board |
 | `UPDATE_TAIL_KEEP` | `1000` | Log rows kept below the latest snapshot |
 | `VERSION_AUTO_KEEP` | `50` | Auto checkpoints retained |
-| `VERSION_AUTO_MAX_AGE_DAYS` | `30` | Auto checkpoint age cap |
 | `BOARD_STORAGE_WARN_BYTES` | `26214400` | Log a warning above this per-board size |
 | `WS_MAX_MSG_PER_SEC` | `100` | Per-connection message rate |
 

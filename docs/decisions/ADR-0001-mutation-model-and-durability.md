@@ -1,6 +1,6 @@
 # ADR-0001 — Hybrid mutation model, update validation, commit ordering and recovery
 
-Status: Accepted (rev 3). Items marked **[S1]** must be proven with a runnable test in spike S1; amend this ADR if a hook behaves differently.
+Status: Accepted (rev 4). Items marked **[S1]** must be proven with a runnable test in spike S1; amend this ADR if a hook behaves differently.
 
 ## Context
 Offline merge, per-user undo and any Yjs provider need clients to send raw Yjs updates, so a command-only model is not possible. Yjs guarantees convergence, not authorization, well-formedness or rollback. We need (a) a way to accept raw editor updates safely, (b) an order of validate / apply / commit / ack, (c) a durability contract and (d) recovery that does not silently destroy user work.
@@ -47,7 +47,7 @@ The realtime module keeps one **shadow** `Y.Doc` per loaded board that receives 
    - a root other than `objects` / `boardMeta` exists
    - a changed object key is not an ID matching `^[A-Za-z0-9_-]{8,64}$`, or its value is not a `Y.Map`
    - a changed field or style key is not allowlisted, or its value fails `board-schema` (finite and in range, `type` in the enum, `text` <= 20,000 chars, colors `#RRGGBB(AA)`, reference fields match the ID pattern)
-   - a required field (`type,x,y,w,h`) is missing from a surviving object
+   - a required field (`type,x,y,w,h,z`) is missing from a surviving object
    - `id` differs from the key, or `type` / `createdAt` changed on an existing object
    - `boardMeta.schemaVersion` changed, or an `aiJob:*` marker was changed or removed (ADR-0004)
 3. If the shadow now has pending structs or delete sets (missing dependencies), do **not** let the update through: it would integrate later without being checked. Close with **4409 `resync`**. This is not a strike; the client keeps its doc, reconnects and sends a complete sync step2.
@@ -90,7 +90,7 @@ Terms: **apply** = change the live doc (which also broadcasts); **commit** = Pos
 
 Commands arriving while a gateway commit is in flight are staged together and committed as one group.
 
-On failure there is nothing to undo: **discard the gateway replica, create a new one with a new `clientID` (F5)**, respond `503 PERSISTENCE_UNAVAILABLE` to every command in the group and mark the board `degraded`. If the outcome of a commit is unknown (connection lost during `COMMIT`), look up `update_id`; if the database cannot be reached, still answer 503, and on recovery apply to the live doc any committed log rows above its high-water mark. A 2xx means committed; a 503 means "not confirmed".
+On failure there is nothing to undo: **discard the gateway replica, create a new one with a new `clientID` (F5)**, respond `503 PERSISTENCE_UNAVAILABLE` to every command in the group and mark the board `degraded` (per-instance runtime state, not a persisted column). If the outcome of a commit is unknown (connection lost during `COMMIT`), look up `update_id`; if the database cannot be reached, still answer 503, and on recovery apply to the live doc any committed log rows above its high-water mark. A 2xx means committed; a 503 means "not confirmed".
 
 A concurrent WebSocket edit to the same field is concurrent in CRDT terms, so Yjs picks a deterministic winner that is not necessarily the later request. The response reports the converged value.
 
@@ -143,7 +143,7 @@ A close with 4409 is not a rejection: keep the doc and reconnect.
 | Crash after gateway commit, before apply/response | Rebuild from DB includes the write. A client that retries with the same `Idempotency-Key` gets no duplicate |
 | Crash after commit, before ack | Client re-sends; dedupe in O3 |
 | Flush failure for one board | Retry with backoff (100 ms -> 5 s); metric `flush_failures`; board `degraded` after 10 s |
-| Instance restart | Rebuild from DB; clients reconnect with backoff and resync. Never run two core instances at once (no overlapping deploys) |
+| Instance restart | Rebuild from DB; clients reconnect with backoff and resync. Never run two core instances at once in production (no overlapping deploys); S1/CI may run two processes for the sequence test |
 | Hostile update | Stages 1 and 2 reject; Stage 3 normalizes; Stage 4 tolerates |
 
 ## Consequences

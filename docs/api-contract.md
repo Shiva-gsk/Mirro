@@ -7,7 +7,7 @@
   - 400 invalid input (including field too long / out of range)
   - 401 missing/invalid/expired token
   - 403 authenticated but not allowed (insufficient role **or** not a member / token scoped to another board)
-  - 404 resource does not exist (unknown board ID, unknown/tombstoned object ID, unknown job)
+  - 404 resource does not exist (unknown board ID, unknown object ID, unknown job; tombstoned objects are 404 for PATCH, while DELETE is idempotent -> 204)
   - 409 conflict or stale request
   - 413 request body over the size limit
   - 429 rate limited (never for eval-scoped tokens at grader concurrency)
@@ -34,7 +34,7 @@ Owner/editor. Body: `{type, x, y, w, h, text}`; every field except `type` is opt
 Owner/editor. Partial fields from the mutable allowlist: `x,y,w,h,z,text,style,parentId,sourceId,targetId,sourceAnchor,targetAnchor`. `id,type,createdBy,createdAt,deleted` are not patchable (unknown/immutable fields are stripped; if nothing remains -> 400). `200` returns the full canonical object. Missing or tombstoned object -> 404.
 
 ### DELETE /api/boards/{board_id}/objects/{id}
-Owner/editor. `204`. Tombstones the object. Idempotent (second delete -> 204).
+Owner/editor. `204`. Tombstones the object. Idempotent (second delete -> 204); unknown object -> 404.
 
 ### Role matrix for hooks
 | Call | owner | editor | commenter | viewer | no/invalid token |
@@ -86,7 +86,7 @@ Owner/editor only.
 - `POST /api/boards/{board_id}/ai/diagram {prompt, anchor?:{x,y}}`
 - `POST /api/boards/{board_id}/ai/summary {scope:"board"}`
 - Optional header `Idempotency-Key` (UUID per user action). Response `202 {job_id,status:"queued",progress:0}`; a repeat with the same key by the same user on the same board returns `200` with the existing job.
-- `GET /api/ai/jobs/{job_id}` -> `{job_id,kind,status,progress,stage,apply_state,proposal?,error?}` (proposal included only for the requester and only while `apply_state` is `pending`/`claimed`)
+- `GET /api/ai/jobs/{job_id}` -> `{job_id,kind,status,progress,stage,apply_state,proposal?,result?,error?}` (proposal included only for the requester and only while `apply_state` is `pending`/`claimed`; `result` is `{applied, skipped}` when available)
 - `POST /api/ai/jobs/{job_id}/cancel` (best effort)
 - `POST /api/ai/jobs/{job_id}/claim` -> `{proposal, claim_token, lease_expires_at}`; `409` if already claimed/applied; `403` if the caller is not the requester or lost write access
 - `POST /api/ai/jobs/{job_id}/applied {claim_token}` -> `200`; if the fallback already applied it, `200 {already_applied:true}`; wrong/expired token -> `409`

@@ -30,7 +30,7 @@ The same table backs REST bearer auth and WebSocket auth.
 **Access rule:** board access comes only from `board_members`. Workspace membership alone grants no board access. The board owner (or workspace owner/admin) can add workspace members to a board with a role.
 
 ### boards
-`id, workspace_id FK, name, created_by, last_sequence bigint default 0, created_at, updated_at, deleted_at null`.
+`id, workspace_id FK, name, created_by, last_sequence bigint default 0, created_at, updated_at, deleted_at null`. The `degraded` state in ADR-0001 is per-instance runtime/metric state, not a persisted column.
 
 ### board_members
 `board_id, user_id` composite PK, `role owner|editor|commenter|viewer`, `added_by`, `created_at`. Exactly one owner per board; ownership transfer is transactional.
@@ -42,7 +42,7 @@ Raw token is returned once at creation. Revoking a link does not remove members 
 ## 3. CRDT persistence
 
 ### board_updates
-`id uuid PK, board_id FK, update_id text, sequence bigint, payload bytea, origin text (user|ai|restore|eval), actor_id uuid null, created_at`.
+`id uuid PK, board_id FK, update_id text, sequence bigint, payload bytea, origin text (user|ai|restore|eval|repair), actor_id uuid null, created_at`.
 Unique `(board_id, sequence)` and `(board_id, update_id)`. `update_id` is the SHA-256 of the bytes for WebSocket updates; the writer filters existing IDs before allocating sequences (ADR-0001 O3).
 
 ### board_snapshots
@@ -79,6 +79,7 @@ Unique `(user_id, type, resource_type, resource_id)` for mentions to make creati
 | stage | text null | human-readable stage |
 | input | jsonb | validated request |
 | proposal | jsonb null | validated proposal (see ai-spec) |
+| result | jsonb null | apply result `{applied, skipped}` (ai-spec §5) |
 | apply_state | text | none / pending / claimed / server_applying / applied / reverted / skipped / failed (ADR-0004) |
 | claim_token | uuid null | fencing token for the client claim |
 | claim_expires_at | timestamptz null | client lease (10 s) |
@@ -88,7 +89,7 @@ Unique `(user_id, type, resource_type, resource_id)` for mentions to make creati
 | lock_expires_at | timestamptz null | worker lease (30 s, heartbeat every 10 s) |
 | cancel_requested | bool default false | |
 | error_code, error_message | text null | safe values only |
-| idempotency_key | text | unique `(requested_by, board_id, idempotency_key)` |
+| idempotency_key | text null | unique `(requested_by, board_id, idempotency_key)`; NULL bypasses dedupe |
 | attempts | smallint default 0 | |
 | created_at, started_at, completed_at, updated_at | timestamptz | |
 Queue pull: `SELECT ... WHERE status='queued' FOR UPDATE SKIP LOCKED`.
@@ -132,6 +133,6 @@ Defaults are env-configurable (`env.md`).
 - **Compression:** snapshot and version blobs are stored `gzip` (Node `zlib`) with `raw_bytes` recorded; `state_hash` is always over the uncompressed state so integrity checks do not depend on the codec. Update-log payloads stay raw (small).
 - **Snapshots:** keep the latest `SNAPSHOT_KEEP` (default 3) per board; older snapshots are deleted after a newer one commits **and passes verification** (`crdt-design.md` §9). A version never relies on a snapshot row (it owns its blob).
 - **Update log:** after a snapshot with `covered_sequence = N` commits, delete rows with `sequence <= N - UPDATE_TAIL_KEEP` (default 1,000 retained for debugging/catch-up). Never delete rows above the oldest retained snapshot's `covered_sequence`.
-- **Versions:** keep the latest `VERSION_AUTO_KEEP` (default 50) auto checkpoints and drop auto checkpoints older than `VERSION_AUTO_MAX_AGE_DAYS` (30). Skip creating a checkpoint if `state_hash` equals the previous version's. Manual and `restore_backup` versions are kept until the board is deleted, capped at 100 per board (oldest `restore_backup` pruned first, with an audit record).
+- **Versions:** keep the latest `VERSION_AUTO_KEEP` (default 50) auto checkpoints, all manual versions and all `restore_backup` versions until the board is deleted (ADR-0005). Skip creating a checkpoint if `state_hash` equals the previous version's.
 - **Budgets:** log `board_storage_bytes` per board; warn at `BOARD_STORAGE_WARN_BYTES` (default 25 MB). Eval boards and data are purged after 7 days. Measure real snapshot size in spike S2 before sizing the managed database tier.
 - **Jobs:** run retention in the compaction transaction boundary (after snapshot commit), never concurrently with a read that needs the rows.
