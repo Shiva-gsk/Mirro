@@ -23,6 +23,7 @@ Build a reliable, realtime collaborative whiteboard with an AI facilitator, scor
 - `packages/crdt-client/**` — browser provider, IndexedDB, undo helpers.
 - `infra/**` — Dockerfile, compose, migrations, `vercel.json`, deploy config.
 - `tests/**` — acceptance, eval-harness, concurrency, offline, permissions, performance.
+- `learnings.md` — shared, append-only problem/solution scratchpad (root).
 
 The integrator owns `packages/**`, `docs/**` and cross-module integration. Other agents propose **additive** contract changes by PR; breaking changes need an ADR.
 
@@ -71,7 +72,26 @@ The integrator owns `packages/**`, `docs/**` and cross-module integration. Other
 - No mock implementations in production paths; fakes live under `tests/` and are injected by config.
 - Retries are idempotent (`requestId`, deterministic AI object IDs).
 - Group drag/resize into one transaction; do not persist per-pointer-event updates.
-- Build incrementally, by maintaining a clear progress file, and make sure the changes are commited to git per feature.
+- Build incrementally, by maintaining a clear progress file, and make sure the changes are committed to git per feature.
+- Read `learnings.md` before starting related work; append new findings instead of rewriting history.
+
+## Required workflow for features and major changes
+Every new feature, bug fix, refactor, or other major change follows this loop. It is not optional.
+
+1. **TDD first.** Load and follow the `tdd` skill.
+   - Agree the public seams (interfaces) with the integrator before writing tests.
+   - Work in vertical slices: one failing test -> minimal implementation -> refactor.
+   - Tests verify behavior through public interfaces, not private methods or implementation details.
+   - No implementation starts before a failing test exists. Refactoring happens in the review stage, not the red -> green loop.
+2. **Code review before merge.** Load and follow the `code-review-and-quality` skill.
+   - Review every change across correctness, readability, architecture, security and performance.
+   - Review the tests first; verify they fail if the behavior regresses (mutation check where practical).
+   - Label findings as Critical, Required, Optional or Nit; record the verdict in the handoff.
+   - A change is not done until the review is approved.
+3. **Capture learnings.** Record every non-trivial problem, failed approach and the solution in `learnings.md`.
+   - Include date, area, symptom, root cause, fix and relevant files/tests.
+   - Read `learnings.md` before touching the same area again.
+
 ## Git rules
 - The public GitHub repo is created only after the brief unlocks. Work before then stays local or in docs.
 - Trunk-based: short-lived branches, squash-merge, conventional commit messages, CI required.
@@ -79,7 +99,10 @@ The integrator owns `packages/**`, `docs/**` and cross-module integration. Other
 
 ## Definition of done
 - Acceptance criteria met; unit + integration tests pass; error and unauthorized paths tested.
+- TDD loop followed: tests were written first at the agreed seams and fail without the implementation.
+- Code review completed with the five-axis checklist and approved.
 - Contracts and docs updated; ADR written if a decision changed.
+- `learnings.md` updated for any non-trivial issue encountered.
 - Eval harness still green.
 - No unrelated files or other agents' areas modified.
 - Handoff report delivered.
