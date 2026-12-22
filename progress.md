@@ -1,6 +1,6 @@
 # Mirro — Progress Tracker
 
-Status: v4 engineering docs reviewed; accepted review decisions applied to the docs; T0.1 scaffold and T0.2 contracts/board-schema implemented and green. This file tracks the document audit, decisions and the Phase 0 onward plan.
+Status: v4 engineering docs reviewed; accepted review decisions applied to the docs; T0.1 scaffold, T0.2 contracts/board-schema, T0.3 migrations and T0.4 eval build-integrity implemented and green. This file tracks the document audit, decisions and the Phase 0 onward plan.
 
 Last updated: 2026-12-22
 
@@ -13,7 +13,7 @@ Last updated: 2026-12-22
 - `docs/backlog.md`, `docs/review-response-v4.md`
 - `docs/decisions/ADR-0001` through `ADR-0005`
 
-The review decisions and additive contract clarifications below were applied to `docs/**` and are ready for the integrator's review. No implementation code exists yet.
+The review decisions and additive contract clarifications below were applied to `docs/**` and are reflected in the Phase 0 implementation (T0.1–T0.4); implementation of Phase 1+ follows in subsequent sections.
 
 ## 2. Accepted decisions (applied)
 
@@ -47,7 +47,7 @@ These were additive or clarifying only.
 | Phase | Scope | Status |
 |---|---|---|
 | Docs | Engineering constitution, architecture, contracts, ADRs | Reviewed; decisions applied; T0.1 planned |
-| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | T0.1, T0.2, T0.3 done; T0.4 and S1–S5 not started |
+| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | T0.1–T0.4 done; S1–S5 not started |
 | Phase 1 | Backend skeleton, realtime, auth, eval hooks + gateway, web skeleton, eval harness, validation, persistence queue, recovery | Not started |
 | Phase 2 | Canvas tools, connectors/frames, pan/zoom, undo, presence, concurrency, compaction/retention | Not started |
 | Phase 3 | Offline, versions/history, comments, sharing/roles, journal/reapply | Not started |
@@ -82,14 +82,21 @@ These were additive or clarifying only.
 - Review: five-axis review approved; mutation checks on a check constraint, an over-broad grant and a missing index each failed the expected test; fixed test transaction cleanup and made role creation cluster-safe.
 - Verification: `pnpm lint`, `pnpm typecheck`, `pnpm test` (102 Vitest + 10 scaffold), `pnpm test:migrations` (16 pass), CLI smoke run green.
 
-## 9. Immediate next steps
+## 9. T0.4 closeout (done)
 
-1. T0.4 eval build-integrity CI job (normal bundle excludes eval hooks; eval build contains them, with tests proving both).
-2. Start spikes S1–S5 (Hocuspocus veto/save-ack, renderer benchmark, AI undo, offline/reconnect, deploy verification) per `docs/backlog.md`.
-3. T1.1/T1.4/T1.7 build backend/gateway on these contracts; do not add a second write path.
-4. Freeze contracts at v1 after S1–S5 report; breaking changes need an ADR.
+- `apps/web`: minimal Vite 7.3.8 build (`index.html`, `src/main.ts`, typed `ImportMetaEnv`); `build` = `tsc --noEmit && vite build`; Node engine raised to `>=22.12` to match Vite 7.
+- Eval gating: `src/evalHooks/index.ts` loaded only when `VITE_EVAL_MODE === "true"`; runtime gate fetches `/api/config` and activates only on `eval_mode === true`; installs "Evaluation mode" badge, hidden `board-objects` DOM mirror container and `window.__mirro` surface. Real board binding is T1.5/T2.
+- `scripts/check-build-integrity.mjs` + `pnpm test:build-integrity`: builds normal/eval Vite output and proves `__mirro`, `board-objects`, `evalHooks`, `Evaluation mode` are absent in the normal build and present in the eval build; CI `build-integrity` job added.
+- Review: five-axis review approved; mutation checks (inverted build gate leaked `__mirro`; renamed badge failed eval marker check) both caught; fixed global-Vite resolution by declaring local Vite.
+- Verification: `pnpm lint`, `pnpm typecheck`, `pnpm test` (102 Vitest + 11 scaffold), `pnpm test:build-integrity`, `pnpm test:migrations` (16 pass).
 
-## 10. Open assumptions and risks
+## 10. Immediate next steps
+
+1. Start spike S1 (Hocuspocus veto/read-only/raw hook/broadcast/saved-ack/persist-queue sequence) before ADR-0001 work; then S2–S5.
+2. T1.1/T1.2 backend skeleton + realtime on S1 findings; T1.4 gateway; T1.5 web skeleton binding real eval hooks; T1.6 eval harness + first deployment.
+3. Freeze contracts at v1 after S1–S5 report; breaking changes need an ADR.
+
+## 11. Open assumptions and risks
 
 - Browser entry URL assumption: `/b/:boardId?token=<token>` (also `#token=`).
 - Backend host, PostgreSQL provider, default OpenRouter model and benchmark environment are not yet confirmed.

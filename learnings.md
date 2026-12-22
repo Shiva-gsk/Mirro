@@ -113,3 +113,11 @@ Keep entries short. Do not include secrets, tokens or real board content.
 - **Fix / solution:** `queryFails()` wraps each expected failure in a `SAVEPOINT` and `ROLLBACK TO SAVEPOINT`; `mirro_ai` permission tests always roll back in `finally` before releasing the pool client.
 - **Evidence:** 16/16 migration tests pass, and the privilege mutation (`GRANT SELECT ON users`) produced clean expected failures without cascading connection errors.
 - **Follow-up:** Keep all negative SQL assertions behind savepoints; never release a client without ending its transaction.
+
+### 2026-12-22 — Vite build gate needs a local Vite and an explicit build-time env
+- **Area:** `apps/web`, `scripts/check-build-integrity.mjs`, T0.4
+- **Symptom / problem:** The first build-integrity run invoked Vite 5.2.12 from the global npm prefix instead of a workspace dependency, and `VITE_EVAL_MODE` must be present on the build process for Vite's `import.meta.env` replacement to tree-shake the eval chunk.
+- **Root cause:** No `vite` dependency was declared in `apps/web`, and Vite replaces `import.meta.env.VITE_*` statically from the build environment.
+- **Fix / solution:** Added local `vite@^7.3.8` to `apps/web`, raised `engines.node` to `>=22.12`, typed `ImportMetaEnv` in `src/vite-env.d.ts`, and made the integrity script spawn each build with explicit `VITE_EVAL_MODE=false|true` + `NODE_ENV=production` and inspect only emitted output.
+- **Evidence:** Normal build emits 1 JS file with no markers; eval build emits 2 JS files and all four markers. Inverting the gate leaked `__mirro` into the normal build and failed the script; renaming the badge failed the eval marker assertion.
+- **Follow-up:** Never rely on a globally installed Vite; keep build flags explicit in every CI/deploy build command.
