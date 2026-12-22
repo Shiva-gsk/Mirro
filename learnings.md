@@ -122,6 +122,22 @@ Keep entries short. Do not include secrets, tokens or real board content.
 - **Evidence:** Normal build emits 1 JS file with no markers; eval build emits 2 JS files and all four markers. Inverting the gate leaked `__mirro` into the normal build and failed the script; renaming the badge failed the eval marker assertion.
 - **Follow-up:** Never rely on a globally installed Vite; keep build flags explicit in every CI/deploy build command.
 
+### 2026-12-22 — S2: React-Konva uses ~1.5x heap at 2,000 objects; unoptimized baseline misses 60 fps
+- **Area:** S2 render spike, `tests/spikes/s2`, `docs/render-decision.md`
+- **Symptom / problem:** React-Konva and imperative Konva had similar cold mount and pan draw work across runs (ratios 0.95–1.11 and 0.95–1.00, noisy), but React-Konva consistently used ~6.53 MB JS heap vs ~4.34 MB for imperative Konva (ratio ~1.50). Both hit ~30–35 ms mean draw work and ~41.7 ms p95 frame interval in the unoptimized 2,900-primitive text-heavy baseline.
+- **Root cause:** React fiber/element overhead adds heap, while the baseline has no viewport culling, deferred text or cached layers. Headless software rendering makes absolute frame times and small (<5%) differences noisy.
+- **Fix / solution:** Recorded the pre-measurement rule, measured mean/min/max over 3 cold runs with CDP GC memory, and selected imperative Konva behind the renderer adapter (React accepted only within 25% on heap, cold mount and pan work plus budget). Kept one shared `buildScene` descriptor tree and identical Stage/Layer/Group tree for fairness.
+- **Evidence:** `pnpm test:spike-s2`; final run heap 6,526,598.667 vs 4,338,908 bytes (1.504x), mean draw 30.551 vs 32.029 ms; decision `imperative-konva`.
+- **Follow-up:** T2.1 implements the imperative adapter with culling/text deferral; T5.1 adds the deployed benchmark, seed script and thresholds. Do not treat single-run mount/pan differences as meaningful; anchor decisions on the stable heap ratio and pre-recorded rule.
+
+### 2026-12-22 — Yjs snapshot bytes/hash depend on the document client ID
+- **Area:** S2 snapshot sizing, `tests/spikes/s2/snapshot-size.mjs`
+- **Symptom / problem:** Measuring the same 2,000-object fixture twice produced different state hashes and a 1-byte gzip difference (143,204 vs 143,205); the determinism test failed.
+- **Root cause:** `new Y.Doc()` generates a random 32-bit client ID, which is encoded in the update; changing client ID width/values changes bytes and compressed output. With client ID `1` raw state was 678,436 bytes, while a full 5-byte 32-bit ID (typical random) gave 811,780 bytes.
+- **Fix / solution:** For the reproducible spike measurement, set `doc.clientID = 0xffffffff` before writing objects and document that production snapshots encode real client IDs. Do not compare hashes of independently created docs as content equality without fixing client IDs.
+- **Evidence:** `tests/spikes/s2/snapshot-size.test.mjs` now deep-equals repeated measurements; fixed-ID snapshot raw 811,780 bytes / gzip 143,206 bytes.
+- **Follow-up:** Production snapshot hashing should hash uncompressed state as specified, but restore/verification must not assume independently re-encoded docs produce the same hash unless client metadata/encoding matches.
+
 ### 2026-12-22 — Hocuspocus 4.11 `beforeHandleMessage` throw only sends a protocol CLOSE
 - **Area:** S1 spike, `tests/spikes/s1/realtime.test.mjs`, `docs/realtime-protocol.md`, ADR-0001 rev 5
 - **Symptom / problem:** Throwing in `beforeHandleMessage` blocked the update and cleared queued messages, but the provider reported close code `1000` and the raw WebSocket stayed OPEN. Calling `connection.webSocket.close(4400, reason)` before throwing delivered code `4400` + reason and closed the socket. On a raw close, provider `onClose`/`onDisconnect` callbacks each fired twice.

@@ -1,6 +1,6 @@
 # Mirro — Progress Tracker
 
-Status: v4 engineering docs reviewed; accepted review decisions applied to the docs; T0.1 scaffold, T0.2 contracts/board-schema, T0.3 migrations, T0.4 eval build-integrity and spike S1 implemented and green. This file tracks the document audit, decisions and the Phase 0 onward plan.
+Status: v4 engineering docs reviewed; accepted review decisions applied to the docs; T0.1 scaffold, T0.2 contracts/board-schema, T0.3 migrations, T0.4 eval build-integrity and spikes S1–S2 implemented and green. This file tracks the document audit, decisions and the Phase 0 onward plan.
 
 Last updated: 2026-12-22
 
@@ -47,7 +47,7 @@ These were additive or clarifying only.
 | Phase | Scope | Status |
 |---|---|---|
 | Docs | Engineering constitution, architecture, contracts, ADRs | Reviewed; decisions applied; T0.1 planned |
-| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | T0.1–T0.4 and S1 done; S2–S5 not started |
+| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | T0.1–T0.4 and S1–S2 done; S3–S5 not started |
 | Phase 1 | Backend skeleton, realtime, auth, eval hooks + gateway, web skeleton, eval harness, validation, persistence queue, recovery | Not started |
 | Phase 2 | Canvas tools, connectors/frames, pan/zoom, undo, presence, concurrency, compaction/retention | Not started |
 | Phase 3 | Offline, versions/history, comments, sharing/roles, journal/reapply | Not started |
@@ -99,16 +99,28 @@ These were additive or clarifying only.
 - **Review:** Five-axis review approved; mutation checks on lock removal, dedupe removal, explicit close removal, and read-only flag all failed the expected tests; fixes applied (ordered per-row notifications, notification `updateId` assertion, within-batch duplicate test, lint/socket capture, dead helpers removed, doc precision).
 - **Verification:** `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm test:migrations`, `pnpm test:build-integrity`, `pnpm test:spike-s1` all green.
 
-## 11. Immediate next steps
+## 11. S2 closeout (done)
 
-1. Run spikes S2–S5, then freeze contracts at v1 after the S1–S5 report; breaking changes need an ADR.
+- **Decision:** Imperative Konva behind the renderer adapter; React stays for the shell/panels. `react-konva` is spike-only. Numbers and pre-recorded rule outcome are in `docs/render-decision.md` and `docs/plans/S2-render-spike.md`.
+- **Benchmark:** deterministic 2,000 mixed objects -> 2,900 primitives, 3 cold runs per mode, 180-frame pan, CDP memory. Final recorded run: React-Konva cold ready 291.367 ms vs imperative 254.267 ms; cold mount ratio 0.98; pan mean draw work ratio 0.954; JS heap used ratio 1.504 (6,526,598.667 vs 4,338,908 bytes). Both miss the unoptimized 60 fps pan budget (React-Konva mean draw 30.551 ms, p95 interval 41.7 ms; imperative mean draw 32.029 ms, p95 interval 41.733 ms); decision rule rejects React-Konva on heap ratio/pan budget. T2.1/T5.1 still need culling/text deferral/layer caching and deployed re-benchmark.
+- **Snapshot sizing:** 2,000-object Yjs state 811,780 bytes raw / 143,206 bytes gzip (ratio 0.176, fixed full-width client ID) recorded for managed DB sizing; row/update-log overhead excluded.
+- **Tests/deps:** root devDeps `react@19.3.1`, `react-dom@19.3.1`, `react-konva@19.3.2`, `konva@10.14.0`, `playwright@1.66.1`, `vite@7.3.8`; `tests/spikes/s2` fixture (3), snapshot (2), benchmark runner with Vite build + local static server + headless Chrome; root script `pnpm test:spike-s2`. No CI perf gate (T5.1 owns thresholds).
+- **Review:** Five-axis review approved. Fixed fixture RNG invocation, server cleanup on browser-launch failure, favicon 204, scoped ESLint browser/JSX globals, deterministic snapshot client ID (`0xffffffff`) after the first test exposed Yjs random client IDs changing gzip size/hash, and report wording (both renderers fail baseline pan budget).
+- **Mutation checks:** fixture default count 1999 fails fixture test; removing the fixed Yjs client ID fails snapshot determinism test (observed gzip/hash mismatch); runner validates 180 pan samples and 2,000 objects on both pages.
+- **Security note:** During final verification, the working tree's `.env.example` had an unexpected uncommitted edit containing a live-looking database URL, which tripped the scaffold secret gate. Reverted to the empty placeholder before commit; no secret was committed.
+- **Verification:** `pnpm lint`, `pnpm typecheck`, `pnpm test` (102 Vitest + 11 scaffold), `pnpm test:migrations` (16), `pnpm test:build-integrity`, `pnpm test:spike-s1` (12) and `pnpm test:spike-s2` (5 tests + benchmark) green.
+
+## 12. Immediate next steps
+
+1. Run spikes S3–S5, then freeze contracts at v1 after the S1–S5 report; breaking changes need an ADR.
 2. T1.1/T1.2 backend skeleton + realtime on S1 findings (T1.2/T1.7/T1.8 checklist in `docs/realtime-protocol.md` §8); T1.4 gateway; T1.5 web skeleton binding real eval hooks; T1.6 eval harness + first deployment.
-3. Keep `tests/spikes/s1` green on Hocuspocus/Yjs upgrades via CI `spike-s1`; T1.2/T1.7/T1.8 port only proven seams (do not import from `tests/spikes/s1/`).
+3. Keep `tests/spikes/s1` green on Hocuspocus/Yjs upgrades via CI `spike-s1`; T1.2/T1.7/T1.8 port only proven seams (do not import from `tests/spikes/s1/`). Keep `react-konva` out of `apps/web`; T2.1 builds the imperative Konva renderer adapter.
 
-## 12. Open assumptions and risks
+## 13. Open assumptions and risks
 
 - Browser entry URL assumption: `/b/:boardId?token=<token>` (also `#token=`).
 - Backend host, PostgreSQL provider, default OpenRouter model and benchmark environment are not yet confirmed.
 - S1 proved the validation/close/save-ack seams; the remaining risk is production port fidelity (BigInt sequence math, retry/error paths, browser WebSocket wrapper parity, both 4400 and 4409 codes), covered by T1.2/T1.7/T1.8.
-- The shadow document roughly doubles per-board memory; measure in S2 before sizing the host.
+- The shadow document roughly doubles per-board server memory; S2 measured client renderer memory only, so per-board server memory still needs measuring in T1.2/T5.1.
 - The eval harness must remain green against the deployed environment at every phase.
+- S2 is local headless software-rendered baseline noise; the renderer decision is based on the stable ~1.5x React heap ratio, but deployed 2,000-object frame time still depends on T2.1/T5.1 optimizations.
