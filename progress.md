@@ -1,6 +1,6 @@
 # Mirro — Progress Tracker
 
-Status: v4 engineering docs reviewed; accepted review decisions applied to the docs; T0.1 monorepo scaffold implemented and green. This file tracks the document audit, decisions and the Phase 0 onward plan.
+Status: v4 engineering docs reviewed; accepted review decisions applied to the docs; T0.1 scaffold and T0.2 contracts/board-schema implemented and green. This file tracks the document audit, decisions and the Phase 0 onward plan.
 
 Last updated: 2026-12-22
 
@@ -47,7 +47,7 @@ These were additive or clarifying only.
 | Phase | Scope | Status |
 |---|---|---|
 | Docs | Engineering constitution, architecture, contracts, ADRs | Reviewed; decisions applied; T0.1 planned |
-| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | T0.1 done; rest not started |
+| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | T0.1, T0.2 done; rest not started |
 | Phase 1 | Backend skeleton, realtime, auth, eval hooks + gateway, web skeleton, eval harness, validation, persistence queue, recovery | Not started |
 | Phase 2 | Canvas tools, connectors/frames, pan/zoom, undo, presence, concurrency, compaction/retention | Not started |
 | Phase 3 | Offline, versions/history, comments, sharing/roles, journal/reapply | Not started |
@@ -66,14 +66,22 @@ These were additive or clarifying only.
 - Review: five-axis review approved; mutation check on `yjs.test.mjs` confirmed it fails on the wrong version.
 - Toolchain: Node >= 22 (tested on v26.15.0), pnpm 10.34.10.
 
-## 7. Immediate next steps
+## 7. T0.2 closeout (done)
 
-1. Start T0.2: `packages/contracts` + `packages/board-schema` via TDD (seams agreed before tests).
-2. Start S1 (Hocuspocus spike) first; ADR-0001 depends on the `beforeHandleMessage` veto and save-ack hooks.
-3. Freeze contracts at v1 after S1–S5 report.
-4. T0.4 adds the eval on/off build-integrity CI job; do not fake it earlier.
+- `packages/board-schema`: object constants/schemas (`boardObjectSchema`, `strictBoardObjectSchema`, `boardObjectCreateSchema`, `boardObjectDraftSchema`, `strictBoardObjectDraftSchema`, `boardObjectPatchSchema`), `safeRead`, `repairBoard`; 69 Vitest tests across T1–T4.
+- `packages/contracts`: common errors/ids, auth, workspaces/boards, share links, versions, comments/notifications, objects REST/eval hooks, saved ack/SSE events, gateway commands/context, AI requests/outputs/proposals/job/apply/marker schemas; 33 Vitest tests across T5–T7.
+- Tooling: root `vitest@^5.1.2`, `zod@^4.6.7` in both packages, `@mirro/board-schema` workspace dep in contracts; test typecheck via `tsconfig.test.json`; root `typecheck` builds first; root `test` runs Vitest + scaffold.
+- Review: five-axis review approved; mutation check on `safeRead` width clamp failed the expected test; fixed overflow idempotence, shared linear cycle breaking, trimmed blank diagram prompts, and constrained AI job proposals to pending/claimed states.
+- Verification: `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` pass.
 
-## 8. Open assumptions and risks
+## 8. Immediate next steps
+
+1. T0.3 migrations (PostgreSQL schema from `docs/data-model.md`) and T0.4 eval build-integrity CI.
+2. Start spikes S1–S5 (Hocuspocus veto/save-ack, persistence/compaction, Yjs updates, AI worker isolation/fake provider, eval perf) per `docs/backlog.md`.
+3. T1.4/T1.7 build backend/gateway on these contracts; do not add a second write path.
+4. Freeze contracts at v1 after S1–S5 report; breaking changes need an ADR.
+
+## 9. Open assumptions and risks
 
 - Browser entry URL assumption: `/b/:boardId?token=<token>` (also `#token=`).
 - Backend host, PostgreSQL provider, default OpenRouter model and benchmark environment are not yet confirmed.

@@ -73,3 +73,27 @@ Keep entries short. Do not include secrets, tokens or real board content.
 - **Fix / solution:** Caught the failure explicitly, required it to exist, and asserted the combined stdout/stderr contains `consistent-type-imports`.
 - **Evidence:** Test passes against the workspace config; rule is enforced in `eslint.config.mjs`.
 - **Follow-up:** Negative tests must match the specific diagnostic, not "any non-zero exit".
+
+### 2026-12-22 — TS unit tests use Vitest; scaffold checks stay on `node:test`
+- **Area:** T0.2 tooling, `vitest.config.ts`, root `package.json`
+- **Symptom / problem:** Node's built-in test runner cannot execute TypeScript unit tests directly without a loader, while the T0.1 scaffold checks are already plain `.mjs` on `node:test`.
+- **Root cause:** The repo has strict TS sources (`.js` import specifiers under NodeNext) and wants package tests under `packages/*/test/*.test.ts` without building first.
+- **Fix / solution:** Added root `vitest@^5.1.2`, `vitest.config.ts` with a `@mirro/board-schema` source alias and include `packages/*/test/**/*.test.ts`; root `pnpm test` runs `vitest run` then the existing `node --test` scaffold suite. Package `typecheck` also checks tests through `tsconfig.test.json`.
+- **Evidence:** 7 Vitest files / 102 tests pass; 9 scaffold checks still pass; `pnpm typecheck` runs `pnpm build` first so contracts resolves the board-schema `dist` types.
+- **Follow-up:** Keep new TS unit tests under `packages/*/test/`; keep scaffold/infra tests on `node:test`.
+
+### 2026-12-22 — `repairBoard` overflow was not idempotent
+- **Area:** `packages/board-schema/src/repair.ts`, seam T4
+- **Symptom / problem:** Overflow tombstoning ran after reference/cycle cleanup. A live child pointing at a frame that was then tombstoned kept its `parentId`/`sourceId`, so running `repairBoard` again produced new `parent_not_frame`/`dangling_reference` repairs.
+- **Root cause:** Order of repair phases assumed the live set was final before overflow, but overflow changes which frames are live.
+- **Fix / solution:** Run overflow tombstoning first, then compute live sets and clear dangling refs/cycles; extraction of shared linear `breakParentCycles` (`src/cycles.ts`) removed the duplicated cycle walk. Regression test: "keeps overflow results canonical and idempotent when dropped frames own children".
+- **Evidence:** New repair test failed before the reorder and passes after; full suite green.
+- **Follow-up:** Any repair phase that changes liveness must run before reference normalization; verify idempotence with `repairBoard(result.objects)`.
+
+### 2026-12-22 — Zod 4 strict objects still accept explicit `undefined`
+- **Area:** T0.2 contract tests, `packages/contracts`
+- **Symptom / problem:** A pending test asserted that `{...draft, z: undefined}` should fail strict draft validation. It would pass because `z` is optional; Zod strict mode rejects unknown keys, not known optional keys set to `undefined`. Separately, `.omit()` on a schema with refinements throws in Zod 4.
+- **Root cause:** Zod's strictness is about extra keys; optional fields allow `undefined`. Refined schemas cannot be cloned with `.omit()`/`.extend()` in v4 when refinements are present.
+- **Fix / solution:** Changed the test to reject a genuinely invalid `z` (`"high"`). Proposal variants are built from a shared shape object with per-kind `strictObject` + `superRefine` instead of `.omit()` on refined schemas; `strictBoardObjectDraftSchema` is defined as its own strict schema for gateway/AI creates.
+- **Evidence:** `packages/contracts/test/ai.test.ts` and `packages/board-schema/test/inputs.test.ts` pass; Zod probe confirmed strict/undefined behavior.
+- **Follow-up:** Test schema boundaries with the actual Zod parse result, not assumptions about strictness; do not call `.omit()`/`.extend()` after adding refinements.
