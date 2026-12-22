@@ -14,6 +14,13 @@ export default tseslint.config(
   },
   ...tseslint.configs.recommended,
   {
+    files: ["tests/spikes/s2/**/*.{js,jsx,mjs}"],
+    languageOptions: {
+      globals: { ...globals.node, ...globals.browser },
+      parserOptions: { ecmaFeatures: { jsx: true } },
+    },
+  },
+  {
     files: ["**/*.ts"],
     rules: {
       "@typescript-eslint/consistent-type-imports": "error",
