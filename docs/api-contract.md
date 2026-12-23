@@ -1,5 +1,7 @@
 # Mirro — API and Service Contracts (v4)
 
+> **Contract v1 frozen (2026-12-23).** The machine-readable shapes live in `@mirro/contracts` `1.0.0`; change rules and the frozen surface are in `docs/contracts-v1.md`. Additive changes only; breaking changes need an ADR and a contract major bump.
+
 ## 1. Conventions
 - Base path `/api`. JSON bodies. `Authorization: Bearer <opaque token>` (user session or eval token).
 - Errors: `{ "error": { "code": "FORBIDDEN", "message": "...", "request_id": "..." } }`.

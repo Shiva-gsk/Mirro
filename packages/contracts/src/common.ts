@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+// Frozen v1 contract version. Breaking changes require a new major version and ADR.
+export const CONTRACT_VERSION = "1.0.0" as const;
+export type ContractVersion = typeof CONTRACT_VERSION;
+
 export const uuidSchema = z.uuid();
 export type Uuid = z.infer<typeof uuidSchema>;
 
