@@ -16,6 +16,7 @@
     "test:spike-s2": "node --test --test-concurrency=1 tests/spikes/s2/fixture.test.mjs tests/spikes/s2/snapshot-size.test.mjs && node tests/spikes/s2/run-benchmark.mjs",
     "test:spike-s3": "pnpm --filter @mirro/board-schema build && pnpm --filter @mirro/contracts build && node --test --test-concurrency=1 tests/spikes/s3",
     "test:spike-s4": "node --test --test-concurrency=1 tests/spikes/s4",
+    "test:spike-s5": "node --test --test-concurrency=1 tests/spikes/s5/hello.test.mjs tests/spikes/s5/web.test.mjs",
     "test:build-integrity": "node scripts/check-build-integrity.mjs",
     "db:migrate": "node infra/migrations/apply.mjs",
     "build": "pnpm -r --if-present build"

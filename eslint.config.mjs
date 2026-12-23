@@ -28,6 +28,18 @@ export default tseslint.config(
     },
   },
   {
+    files: ["tests/spikes/s5/*.mjs"],
+    languageOptions: {
+      globals: { ...globals.node, ...globals.browser },
+    },
+  },
+  {
+    files: ["tests/spikes/s5/web/src/**/*.js"],
+    languageOptions: {
+      globals: { ...globals.browser },
+    },
+  },
+  {
     files: ["**/*.ts"],
     rules: {
       "@typescript-eslint/consistent-type-imports": "error",

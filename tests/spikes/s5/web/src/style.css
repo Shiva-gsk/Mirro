@@ -1,0 +1,82 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #111827;
+  background: #f9fafb;
+}
+
+body {
+  margin: 0;
+  padding: 24px;
+}
+
+#app {
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+header {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+header h1 {
+  margin: 0 8px 0 0;
+  font-size: 24px;
+}
+
+#connection,
+#save-status {
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 13px;
+  background: #e5e7eb;
+}
+
+#hint {
+  color: #4b5563;
+}
+
+#add-form {
+  display: flex;
+  gap: 8px;
+  margin: 16px 0;
+}
+
+#object-text {
+  flex: 1;
+  padding: 8px;
+  font: inherit;
+}
+
+button {
+  padding: 8px 16px;
+  font: inherit;
+  cursor: pointer;
+}
+
+#objects {
+  list-style: none;
+  padding: 0;
+}
+
+#objects li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+#objects .save-state {
+  color: #6b7280;
+  font-size: 12px;
+}
+
+#error {
+  color: #b91c1c;
+}

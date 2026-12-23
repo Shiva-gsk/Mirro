@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mirro S5 hello</title>
+  </head>
+  <body>
+    <div id="app">
+      <header>
+        <h1>Mirro</h1>
+        <span id="connection">Connecting</span>
+        <span id="save-status">Offline</span>
+      </header>
+      <p id="hint">S5 deployment hello-world: real Vercel page, direct Fly WebSocket, Neon persistence.</p>
+      <form id="add-form">
+        <input id="object-text" maxlength="2000" placeholder="Add a hello object" autocomplete="off" />
+        <button type="submit">Add</button>
+      </form>
+      <ul id="objects"></ul>
+      <p id="error" hidden></p>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
