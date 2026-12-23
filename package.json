@@ -14,6 +14,7 @@
     "test:migrations": "node --test --test-concurrency=1 tests/migrations",
     "test:spike-s1": "node --test --test-concurrency=1 tests/spikes/s1",
     "test:spike-s2": "node --test --test-concurrency=1 tests/spikes/s2/fixture.test.mjs tests/spikes/s2/snapshot-size.test.mjs && node tests/spikes/s2/run-benchmark.mjs",
+    "test:spike-s3": "pnpm --filter @mirro/board-schema build && pnpm --filter @mirro/contracts build && node --test --test-concurrency=1 tests/spikes/s3",
     "test:build-integrity": "node scripts/check-build-integrity.mjs",
     "db:migrate": "node infra/migrations/apply.mjs",
     "build": "pnpm -r --if-present build"
@@ -22,6 +23,8 @@
     "@eslint/js": "^10.0.1",
     "@hocuspocus/provider": "4.11.0",
     "@hocuspocus/server": "4.11.0",
+    "@mirro/board-schema": "workspace:*",
+    "@mirro/contracts": "workspace:*",
     "@types/node": "^22.20.8",
     "@types/ws": "^8.18.2",
     "eslint": "^10.17.0",
