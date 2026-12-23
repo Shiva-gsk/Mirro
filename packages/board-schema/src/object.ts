@@ -130,6 +130,9 @@ export const strictBoardObjectDraftSchema = z
     ...createShape,
     style: strictStyleSchema.optional(),
     z: z.number().optional(),
+    // Deterministic advisory metadata supplied by server-side appliers (ADR-0004);
+    // REST create input strips it because boardObjectCreateSchema omits it.
+    createdAt: finiteOptionalNumber,
   })
   .superRefine(validateCreateDimensions)
   .transform(withCreateDefaults);

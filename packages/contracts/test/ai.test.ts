@@ -338,6 +338,22 @@ describe("AI proposal schema", () => {
     ).toBe(false);
   });
 
+  it("accepts deterministic createdAt on proposal creates", () => {
+    const withCreatedAt = {
+      ...clusterProposal,
+      creates: [{ ...clusterProposal.creates[0], createdAt: 1_700_000_000_000 }],
+    };
+
+    const parsed = aiProposalSchema.parse(withCreatedAt);
+    expect(parsed.creates[0]?.createdAt).toBe(1_700_000_000_000);
+    expect(
+      aiProposalSchema.safeParse({
+        ...withCreatedAt,
+        creates: [{ ...withCreatedAt.creates[0], createdAt: "later" }],
+      }).success,
+    ).toBe(false);
+  });
+
   it("rejects invalid creates and malformed patches", () => {
     expect(
       aiProposalSchema.safeParse({

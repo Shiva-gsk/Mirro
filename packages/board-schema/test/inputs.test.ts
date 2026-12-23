@@ -52,6 +52,22 @@ describe("strictBoardObjectDraftSchema", () => {
       strictBoardObjectDraftSchema.safeParse({ id, type: "sticky", style: { fill: "yellow" } }).success,
     ).toBe(true);
   });
+
+  it("preserves an optional deterministic createdAt and rejects non-finite values", () => {
+    const parsed = strictBoardObjectDraftSchema.parse({
+      id,
+      type: "sticky",
+      createdAt: 1_700_000_000_000,
+    });
+
+    expect(parsed.createdAt).toBe(1_700_000_000_000);
+    expect(strictBoardObjectDraftSchema.safeParse({ id, type: "sticky", createdAt: "now" }).success).toBe(
+      false,
+    );
+    expect(
+      strictBoardObjectDraftSchema.safeParse({ id, type: "sticky", createdAt: Number.NaN }).success,
+    ).toBe(false);
+  });
 });
 
 describe("boardObjectPatchSchema", () => {
