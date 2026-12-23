@@ -169,3 +169,35 @@ Keep entries short. Do not include secrets, tokens or real board content.
 - **Fix / solution:** Lock the board row first, then dedupe (including within-batch duplicates), allocate with `RETURNING`, insert, and in spike instrumentation issue one awaited `pg_notify` call per committed row in sequence order. Test asserts notification sequence and `updateId` order match DB rows across two processes.
 - **Evidence:** `pnpm test:spike-s1` persistence tests 5/5; removing `FOR UPDATE` or committed-row dedupe fails with the unique constraint; two-process run yields sequences `1..31` with one shared row.
 - **Follow-up:** T1.8 uses BigInt-safe sequence math, Redis publish only after COMMIT, and retry/idempotency/fault-injection coverage.
+
+### 2026-12-22 — S3: AI marker must be outside undo scope and in the same update
+- **Area:** S3, `tests/spikes/s3/apply.mjs`, ADR-0004
+- **Symptom / problem:** Ctrl+Z must remove every AI create/patch in one step while the `aiJob:<id>` marker survives so fallback cannot re-apply an undone result; result and marker must also travel in one Yjs update.
+- **Root cause:** `Y.UndoManager` tracks only its configured scope; if the marker lived in `objects` it would be undone, and separate transactions would let marker/result diverge or split undo capture.
+- **Fix / solution:** `applyProposal` validates the proposal, writes the marker in `boardMeta` and all creates/patches in one `doc.transact(origin=local)`; `createUndoManager` tracks only `objects` on the local origin. Replay test asserts marker + result are in one captured update.
+- **Evidence:** `tests/spikes/s3/undo.test.mjs` (one-step undo/redo, remote edit survive, marker retained) and lost-report fallback test pass; mutation removing `boardMeta.set(markerKey, marker)` fails 3 undo tests.
+- **Follow-up:** T1.7 must reject changes/removals of `aiJob:*` markers; T4 client/fallback appliers must keep this transaction/undo-scope split.
+
+### 2026-12-22 — S3: Revert staleness check compares against applied `set`, not `expect`
+- **Area:** ADR-0004 revert, `tests/spikes/s3/apply.mjs`
+- **Symptom / problem:** ADR-0004 said restore `undo` only if current values equal the proposal's `expect`; after apply current values equal `set`, so a literal implementation would never restore untouched patches.
+- **Root cause:** Pre-apply expectation was confused with post-apply state.
+- **Fix / solution:** `revertProposalInDoc` restores only when every field in the patch's `set` still equals the applied value; `null` undo values delete the key. ADR-0004 rev 5 corrected the rule. Test edits `noteA.text` (unpatched -> preserved) and `noteB.x` (patched field changed -> patch skipped).
+- **Evidence:** `pending timeout fallback applies server-side, clients converge, and revert compensates once`; disabling the guard restores edited `noteB` and fails the test.
+- **Follow-up:** Keep `expect` for apply-time staleness only; revert always compares against `set` values.
+
+### 2026-12-22 — S3: No-op apply must not claim a marker; all-stale fallback is `skipped`
+- **Area:** `tests/spikes/s3/apply.mjs`, `tests/spikes/s3/jobs.mjs`
+- **Symptom / problem:** All-stale fallback initially reported `applied`/`markerPresent:true`/`appliedNow:true` although `applyProposal` skipped everything before writing a marker.
+- **Root cause:** `applyProposal` unconditionally returned `noop:false`, and fallback assumed a marker existed after calling it.
+- **Fix / solution:** Track a `mutated` flag and return `noop:!mutated`; `applyFallback` checks actual marker presence and, when nothing was applied, leaves doc/marker untouched and transitions `apply_state='skipped'` with `result:{applied,skipped}`. Added an all-stale fallback test first.
+- **Evidence:** New test failed before the fix (`applied` vs `skipped`), passes after; `pnpm test:spike-s3` 11/11.
+- **Follow-up:** T4.5 preserves `skipped` distinct from `failed` and leaves `applied_via` null.
+
+### 2026-12-22 — S3: Spike seeding and deterministic IDs must follow the real job lifecycle
+- **Area:** `tests/spikes/s3/realtime.mjs`, `fixtures.mjs`, `fallback-revert.test.mjs`
+- **Symptom / problem:** Initial real-time undo tests timed out waiting for client sync; fallback tests read `undefined` frame objects because fixtures derived UUIDv5 IDs from fixed `JOB_ID` while the DB row generated a random job UUID.
+- **Root cause:** In-memory Hocuspocus has no persistence: seeding a direct doc then disconnecting before clients connected lost the state. Deterministic proposal IDs must derive from the actual job row's ID, not a fixture placeholder.
+- **Fix / solution:** Connect clients and wait for sync before seeding through a direct connection (broadcast replication), and create an explicit `jobId` per job deriving the proposal from it. `directTransactor` now returns callback results needed by fallback/revert.
+- **Evidence:** Earlier failures reproduced; `pnpm test:spike-s3` 11/11; seeding connected clients receives baseline and server transactions broadcast to both clients.
+- **Follow-up:** Production persistence owns doc reload/seeding; always thread the real `job_id` into proposal IDs and `createdAt`.

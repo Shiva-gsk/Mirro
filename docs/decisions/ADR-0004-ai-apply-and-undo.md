@@ -1,6 +1,6 @@
 # ADR-0004 — AI job lifecycle, claiming, fallback apply, idempotency, revert
 
-Status: Accepted (rev 4). Validate in spike S3.
+Status: Accepted (rev 5). Validated in spike S3 (`docs/plans/S3-ai-undo-spike.md`).
 
 ## Problem
 Brief: AI results must land as a normal CRDT edit, synced to everyone, and undoable. A server-applied transaction arrives at the requester as a remote update that their `UndoManager` does not track, so Ctrl+Z would do nothing. We also need exactly-once application despite retries, lost responses, crashed workers, multiple tabs and a closed browser.
@@ -55,12 +55,12 @@ WHERE status='succeeded' AND (
    OR (apply_state='server_applying' AND updated_at < now() - interval '30 seconds'))
 RETURNING *;
 ```
-It then re-checks the requester's role. Inside the board's gateway queue it checks the live doc for the job's marker: if present, it records `apply_state='applied'` and sets `applied_via` from `marker.via` (`client` or `server`) without re-applying. Otherwise it applies the proposal through the gateway as one `origin=ai` transaction (same skip-if-exists and expectation rules), writes the marker in that transaction, and sets `apply_state='applied', applied_via='server'`. A crash mid-apply is recovered by the third condition and is safe to re-run because application is idempotent.
+It then re-checks the requester's role. Inside the board's gateway queue it checks the live doc for the job's marker: if present, it records `apply_state='applied'` and sets `applied_via` from `marker.via` (`client` or `server`) without re-applying. Otherwise it applies the proposal through the gateway as one `origin=ai` transaction (same skip-if-exists and expectation rules), writes the marker in that transaction, and sets `apply_state='applied', applied_via='server'`. If nothing is applicable (all creates exist and all patches are stale/missing), the document and marker are left untouched and the job is marked `apply_state='skipped'`. A crash mid-apply is recovered by the third condition and is safe to re-run because application is idempotent.
 
 ### Why duplicates cannot happen
 - Object IDs are `UUIDv5(job_id, key)`, computed from the proposal; every applier skips IDs that already exist, including tombstoned ones.
 - The apply marker stops a second apply after an undo has removed those IDs.
-- Remaining window: the client applies, disconnects before the server receives it, and the fallback applies too. On reconnect Yjs keeps one object per ID (IDs do not duplicate), but edits made to the losing copy are lost and Ctrl+Z may have no effect on the winner; the revert button is then offered. Proposals set `createdAt` to the job's `completed_at` so both copies pass the immutable-field check.
+- Remaining window: the client applies, disconnects before the server receives it, and the fallback applies too. On reconnect Yjs keeps one object per ID (IDs do not duplicate), but edits made to the losing copy are lost and Ctrl+Z may have no effect on the winner; the revert button is then offered. Proposals set `createdAt` to the job's `completed_at` so both copies pass the immutable-field check; `strictBoardObjectDraftSchema` therefore accepts an optional finite `createdAt` on proposal creates (REST create input still strips it).
 - `created_object_ids` is derived from the proposal, not from the client's report, so revert never depends on a lost callback.
 
 ### Multiple tabs / devices
@@ -72,8 +72,8 @@ Both tabs claim; one wins, the other gets `409` and simply sees the objects arri
 ## Revert (server-applied or on demand)
 `POST /ai/jobs/{id}/revert` (owner/editor, requester or board owner): allowed when `apply_state='applied'`. Through the gateway in one transaction:
 - tombstone every created ID that is not already tombstoned;
-- for patched pre-existing objects (cluster moves), restore the proposal's `undo` values only if current values still equal the proposal's `expect` values (untouched since).
-Then `apply_state='reverted'`. Repeated calls are no-ops. Client-applied results should be undone with Ctrl+Z; the revert button is offered only for `applied_via='server'` results.
+- for patched pre-existing objects (cluster moves), restore the proposal's `undo` values only if every field in that patch's `set` still has the value the apply wrote (the patched fields are untouched since apply); otherwise leave that object's patched fields alone.
+A gateway failure aborts before the state update, leaving `apply_state='applied'`. On success set `apply_state='reverted'` and write the `ai_revert` audit row. Repeated calls are no-ops. Client-applied results should be undone with Ctrl+Z; the revert button is offered only for `applied_via='server'` results.
 
 ## Cancel
 `cancel_requested=true`; the worker aborts between stages and on the LLM call. If the job is already `succeeded` with `apply_state='pending'`, cancel sets `apply_state='skipped'`. Cancel after `claimed` is ignored.

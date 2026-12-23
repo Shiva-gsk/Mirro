@@ -40,14 +40,14 @@ These were additive or clarifying only.
 
 - **Two-process sequence test**: `testing-strategy.md` §7 now scopes the two-process run to S1/CI; `ADR-0001` scopes the single-instance rule to production.
 - **`degraded` board state**: documented in `data-model.md` and ADR-0001 as per-instance runtime/metric state, not a persisted column.
-- **ADR metadata**: ADR-0001 and ADR-0004 are now `Accepted (rev 4)` to match the v4 docs.
+- **ADR metadata**: ADR-0001 and ADR-0004 were aligned to rev 4 with the v4 docs; later spikes amended ADR-0001 to rev 5 (S1) and ADR-0004 to rev 5 (S3).
 
 ## 5. Phase progress
 
 | Phase | Scope | Status |
 |---|---|---|
 | Docs | Engineering constitution, architecture, contracts, ADRs | Reviewed; decisions applied; T0.1 planned |
-| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | T0.1–T0.4 and S1–S2 done; S3–S5 not started |
+| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | T0.1–T0.4 and S1–S3 done; S4–S5 not started |
 | Phase 1 | Backend skeleton, realtime, auth, eval hooks + gateway, web skeleton, eval harness, validation, persistence queue, recovery | Not started |
 | Phase 2 | Canvas tools, connectors/frames, pan/zoom, undo, presence, concurrency, compaction/retention | Not started |
 | Phase 3 | Offline, versions/history, comments, sharing/roles, journal/reapply | Not started |
@@ -110,17 +110,30 @@ These were additive or clarifying only.
 - **Security note:** During final verification, the working tree's `.env.example` had an unexpected uncommitted edit containing a live-looking database URL, which tripped the scaffold secret gate. Reverted to the empty placeholder before commit; no secret was committed.
 - **Verification:** `pnpm lint`, `pnpm typecheck`, `pnpm test` (102 Vitest + 11 scaffold), `pnpm test:migrations` (16), `pnpm test:build-integrity`, `pnpm test:spike-s1` (12) and `pnpm test:spike-s2` (5 tests + benchmark) green.
 
-## 12. Immediate next steps
+## 12. S3 closeout (done)
 
-1. Run spikes S3–S5, then freeze contracts at v1 after the S1–S5 report; breaking changes need an ADR.
+- **Tests/seams:** `tests/spikes/s3/` has `apply.mjs` (validated one-transaction apply, revert, UndoManager helper, UUIDv5, canonical state reads), `jobs.mjs` (PostgreSQL claim/sweep/fallback/revert transitions + `getBoardRole`), `realtime.mjs` (Hocuspocus server + two provider clients + direct server transaction helper), `fixtures.mjs`, `undo.test.mjs` (4) and `fallback-revert.test.mjs` (7). Root script `pnpm test:spike-s3` builds `@mirro/board-schema`/`@mirro/contracts` then runs node tests; once again uses real ephemeral PostgreSQL and real WebSocket Yjs sync, not mocks. Root devDeps gained workspace `@mirro/board-schema`/`@mirro/contracts`; CI `spike-s3` job added with `postgres:16`.
+- **Local undo proven:** apply writes marker + creates + patches in one Yjs transaction/update; local `UndoManager` over `objects` undoes all AI changes in one step while keeping the `aiJob:<id>` marker in `boardMeta`; redo restores; remote client's undo stack ignores AI apply; two clients + server converge; single undo after intervening remote edit/create removes only AI changes and preserves remote work.
+- **Idempotency/staleness proven:** marker-present re-apply is no-op; existing/tombstoned IDs skipped; stale patches skipped; cluster frame not created when no member patch applies; all-stale apply returns `noop:true` and writes no marker; malformed/extra-key proposals rejected before mutation; UUIDv5 deterministic/distinct; `createdAt` proposal creates validated.
+- **DB/fallback/revert proven:** single-winner concurrent claim (one 409); requester/role checks (403 for non-requester/viewer/demoted); 10 s lease, expired re-claim, applied report fenced by matching token AND unexpired lease; sweeper pending >8 s / expired claim / stale `server_applying` >30 s; fallback applies through direct server transaction broadcasting to clients, marker `via:"server"`, `applied_via='server'`, `result:{applied,skipped}`, outside requester undo stack; all-stale fallback -> `skipped`, no marker/doc mutation; reported client apply not swept/reapplied; client apply+undo+lost report -> marker retained prevents reapply, records `applied_via='client'`; stale `server_applying` recovers from marker; demoted fallback skipped without touching doc; revert (requester/editor or owner) tombstones created IDs once, restores only untouched patched fields, preserves later user edits, audit `ai_revert`, repeat no-op; gateway failure leaves `applied`, doc unchanged, no audit.
+- **Contracts/ADR:** additive optional finite `createdAt` on `strictBoardObjectDraftSchema` with board-schema/contracts tests (proposal creates; REST create still strips it). ADR-0004 rev 5 clarifies revert compares applied `set` values, all-stale fallback -> `skipped`/no marker, revert failure leaves `applied`, and `createdAt` support. S3 plan outcome filled.
+- **Review:** five-axis review approved. Fixes: added lease re-claim, reported-client-apply and all-stale fallback tests; all-stale test exposed `applyProposal` returning `noop:false` without a marker (fixed with mutation flag + `skipped` transition); renamed `appliedNow`; exported `getBoardRole`; removed unused `now`/`jobId` return fields.
+- **Mutation checks:** remove marker write -> 3 undo tests fail; disable revert untouched-`set` guard -> revert test fails; remove `claim_expires_at > now()` from applied-report update -> claim/lease test fails.
+- **Limitations:** two provider clients stand in for browser tabs (no Playwright/keyboard binding); fallback/revert mutate live doc then update DB/audit (spike ordering; production gateway commit-then-publish/update-log is T1.4/T1.8/T4.5); no Stage-2 marker write-once validation (T1.7); no HTTP/worker/UI. In-memory Hocuspocus docs must be seeded while the doc is loaded (clients connected/direct connection), unlike persisted production docs.
+- **Verification:** `pnpm test:spike-s3` (11/11), `pnpm lint`, `pnpm typecheck`, `pnpm test` (104 Vitest + 11 scaffold), `pnpm test:migrations` (16), `pnpm test:build-integrity`, `pnpm test:spike-s1` (12) green.
+
+## 13. Immediate next steps
+
+1. Run spikes S4–S5 (offline y-indexeddb/reconnect/demoted-role reset; deployment Vercel + Fly + Neon and V1–V10 verification), then freeze contracts at v1 after the S1–S5 report; breaking changes need an ADR.
 2. T1.1/T1.2 backend skeleton + realtime on S1 findings (T1.2/T1.7/T1.8 checklist in `docs/realtime-protocol.md` §8); T1.4 gateway; T1.5 web skeleton binding real eval hooks; T1.6 eval harness + first deployment.
-3. Keep `tests/spikes/s1` green on Hocuspocus/Yjs upgrades via CI `spike-s1`; T1.2/T1.7/T1.8 port only proven seams (do not import from `tests/spikes/s1/`). Keep `react-konva` out of `apps/web`; T2.1 builds the imperative Konva renderer adapter.
+3. Keep `tests/spikes/s1` and `tests/spikes/s3` green on Hocuspocus/Yjs upgrades via CI; T1.2/T1.7/T1.8/T4.5 port only proven seams (do not import from `tests/spikes/`). Keep `react-konva` out of `apps/web`; T2.1 builds the imperative Konva renderer adapter.
 
-## 13. Open assumptions and risks
+## 14. Open assumptions and risks
 
 - Browser entry URL assumption: `/b/:boardId?token=<token>` (also `#token=`).
-- Backend host, PostgreSQL provider, default OpenRouter model and benchmark environment are not yet confirmed.
-- S1 proved the validation/close/save-ack seams; the remaining risk is production port fidelity (BigInt sequence math, retry/error paths, browser WebSocket wrapper parity, both 4400 and 4409 codes), covered by T1.2/T1.7/T1.8.
+- Backend host, PostgreSQL provider, default OpenRouter model and benchmark environment are not yet confirmed; user will provide Neon/Supabase, Vercel/Fly credentials and OpenRouter key for S5/live smoke.
+- S1 proved the validation/close/save-ack seams; S3 proved AI apply/undo/fallback/revert seams. Remaining risk is production port fidelity (BigInt sequence math, retry/error paths, browser WebSocket wrapper parity, both 4400 and 4409 codes, Stage-2 marker write-once validation, gateway commit ordering), covered by T1.2/T1.4/T1.7/T1.8/T4.5.
+- In-memory Hocuspocus docs in spikes must be seeded while loaded; production persistence owns reload and snapshot/update-log loading.
 - The shadow document roughly doubles per-board server memory; S2 measured client renderer memory only, so per-board server memory still needs measuring in T1.2/T5.1.
 - The eval harness must remain green against the deployed environment at every phase.
 - S2 is local headless software-rendered baseline noise; the renderer decision is based on the stable ~1.5x React heap ratio, but deployed 2,000-object frame time still depends on T2.1/T5.1 optimizations.
