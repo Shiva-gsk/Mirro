@@ -15,6 +15,7 @@
     "test:spike-s1": "node --test --test-concurrency=1 tests/spikes/s1",
     "test:spike-s2": "node --test --test-concurrency=1 tests/spikes/s2/fixture.test.mjs tests/spikes/s2/snapshot-size.test.mjs && node tests/spikes/s2/run-benchmark.mjs",
     "test:spike-s3": "pnpm --filter @mirro/board-schema build && pnpm --filter @mirro/contracts build && node --test --test-concurrency=1 tests/spikes/s3",
+    "test:spike-s4": "node --test --test-concurrency=1 tests/spikes/s4",
     "test:build-integrity": "node scripts/check-build-integrity.mjs",
     "db:migrate": "node infra/migrations/apply.mjs",
     "build": "pnpm -r --if-present build"
@@ -40,6 +41,7 @@
     "vite": "7.3.8",
     "vitest": "^5.1.2",
     "ws": "8.23.4",
+    "y-indexeddb": "9.0.12",
     "yjs": "13.6.33"
   },
   "pnpm": {
