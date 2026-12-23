@@ -8,10 +8,11 @@ export default defineConfig({
   resolve: {
     alias: {
       "@mirro/board-schema": path.join(root, "packages/board-schema/src/index.ts"),
+      "@mirro/contracts": path.join(root, "packages/contracts/src/index.ts"),
     },
   },
   test: {
     environment: "node",
-    include: ["packages/*/test/**/*.test.ts"],
+    include: ["packages/*/test/**/*.test.ts", "services/backend/test/**/*.test.ts"],
   },
 });

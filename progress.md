@@ -167,3 +167,12 @@ These were additive or clarifying only.
 - The shadow document roughly doubles per-board server memory; S2 measured client renderer memory only, so per-board server memory still needs measuring in T1.2/T5.1.
 - The eval harness must remain green against the deployed environment at every phase.
 - S2 is local headless software-rendered baseline noise; the renderer decision is based on the stable ~1.5x React heap ratio, but deployed 2,000-object frame time still depends on T2.1/T5.1 optimizations.
+
+## 18. T1.1 backend skeleton (done, 2026-12-23)
+
+- **Plan:** `docs/plans/T1.1-backend-skeleton.md` (seams agreed before tests; outcome appended).
+- **Delivered:** `services/backend/src/config.ts` (all 34 backend env vars with defaults, empty -> undefined, postgres/redis/http/exact-origin validation, `PROCESS_ROLE` worker/all requires `DATABASE_URL_WORKER`, `ConfigError` exposes field paths only), `src/app.ts` (`buildApp`: Fastify 5.12, `BODY_LIMIT_BYTES`, `X-Request-Id` safe accept/echo/UUID fallback, pathname-only structured request logs, strict Origin allowlist + CORS + 403 `FORBIDDEN_ORIGIN`, `/healthz` liveness no DB, `/readyz` DB + migrations 503 without internals, strict `/api/config` `{eval_mode, ai_enabled}`, error envelope 404/400/413/500, `onClose` ends pool), `src/migrations.ts` (`runMigrations`/`checkMigrations`, checksum drift, transactional rollback, default `../../../infra/migrations`), `src/migrate.ts`, `src/index.ts` (listen + SIGINT/SIGTERM close).
+- **Tests/infra:** `services/backend/test/helpers/db.ts`, `config.test.ts` (6), `migrations.test.ts` (4), `app.test.ts` (12); `services/backend/tsconfig.test.json`; root `vitest.config.ts` includes backend tests and `@mirro/contracts` alias; CI `quality` job has `postgres:16` + `TEST_DATABASE_URL`; backend package scripts `migrate`/`start`.
+- **Review/mutations:** Five-axis review approved. Mutation checks: disable worker-role requirement, bypass `/readyz` DB failure gate, bypass migration check, log full URL (query secret leak), remove `X-Request-Id` response header - each failed its intended test; restored.
+- **Verification:** `pnpm lint`, `pnpm typecheck`, `pnpm test` (129 Vitest + 11 scaffold), `pnpm test:migrations` (16/16), `pnpm build` green.
+- **Deviation/limitations:** no separate `src/logger.ts` (logging hooks in `app.ts`); Fastify 5.12 `LogController` replaces deprecated top-level `disableRequestLogging`; `/readyz` opens a fresh client inside `checkMigrations`; realtime attaches in T1.2.

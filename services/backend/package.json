@@ -4,7 +4,26 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "build": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "build": "tsc -p tsconfig.json",
+    "migrate": "node dist/migrate.js",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@fastify/cors": "11.4.3",
+    "@hocuspocus/server": "4.11.0",
+    "@mirro/board-schema": "workspace:*",
+    "@mirro/contracts": "workspace:*",
+    "fastify": "5.12.10",
+    "pg": "^8.23.1",
+    "pino": "10.4.0",
+    "ws": "8.23.4",
+    "yjs": "13.6.33",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.2"
   }
 }

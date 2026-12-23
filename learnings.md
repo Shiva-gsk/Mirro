@@ -273,3 +273,19 @@ Keep entries short. Do not include secrets, tokens or real board content.
 - **Fix / solution:** Documented as an environment blocker in `docs/deployment-report.md` and the S5 plan: V1–V4 and V7–V14 pass live; V5 fails its 15-minute idle-socket/heartbeat criterion and V6's "always-on, no sleeping" precondition cannot be satisfied on the trial account. Before T1.6/demo deployment, add a payment method to the Fly account or use an always-on paid/alternative host, then re-run V5/V6. Keep the honest V5/V6 measurements from `idle-check.mjs`.
 - **Evidence:** `fly logs` timeline (UTC): machine listening 12:57:42, trial stop 13:02:38, restart listening 13:02:57; stop 13:07:53, listening 13:08:07; stop 13:13:03, listening 13:13:24; later stop 13:39:38, listening 13:39:56. `idle-check.mjs` run `12:57:31–13:43:34Z`: V5 `passed:false`, `pingCount` 14 (elapsed 260,211 ms, avg interval 20,016 ms), node WS `readyState` 3 after the 13:02:38 stop, page reconnected twice (`connectedForMs` 286,886, `reconnectAfterDropMs` 9,713 > 5 s), page/console errors empty. V6 `passed:false`: after 30-min wait all first calls 200 (`firstWebRestMs` 10,326.08, `firstDirectRestMs` 4,708.72, `firstWsHandshakeMs` 5,744.61, `firstWsSyncMs` 1,525.56, `firstReadyzMs` 5,535.18, `db_ms` 13.39, `secondWebRestMs` 6,788.2), and Fly restarted the machine at 13:39:38 -> 13:39:56 during the wait, so there was no 30-min no-sleep window.
 - **Follow-up:** Re-run `idle-check.mjs` after switching Fly billing or host and from a stable runner; do not mark V5/V6 pass until a 15-minute socket stays up with ~45 heartbeats and a 30-minute idle window has no forced machine restarts and first-call latency is within the V6 thresholds.
+
+### 2026-12-23 - T1.1: Fastify 5.12 `disableRequestLogging` is deprecated; use `LogController`
+- **Area:** `services/backend/src/app.ts`, request logging
+- **Symptom / problem:** Starting Fastify emitted `FSTDEP023` warning that top-level `disableRequestLogging` is deprecated and will be removed in Fastify 6.
+- **Root cause:** Fastify 5.12 moved logging suppression to `logController: new LogController({ disableRequestLogging: true })`.
+- **Fix / solution:** Pass `LogController` in `FastifyServerOptions` and log completion in a custom `onResponse` hook with `request_id`, `method`, `path` (query stripped via `pathnameOf`), `status_code`, `duration_ms`. Never log `request.url`, headers, errors or config values.
+- **Evidence:** Tests in `services/backend/test/app.test.ts` assert query/bearer/api-key/database URL absence; mutation restoring `request.url` failed the log test.
+- **Follow-up:** Keep structured logs in one place as realtime/auth modules add counters (T1.2+); never add request bodies/headers to logs.
+
+### 2026-12-23 - T1.1: Backend DB tests need Postgres in the CI `quality` job
+- **Area:** `.github/workflows/ci.yml`, `vitest.config.ts`, `services/backend/test/helpers/db.ts`
+- **Symptom / problem:** Root `pnpm test` now runs `services/backend/test/*.test.ts`, which create a throwaway PostgreSQL database; without `TEST_DATABASE_URL` they fall back to starting a Docker container, which is unavailable on GitHub-hosted runners.
+- **Root cause:** CI `quality` job had no Postgres service; only the `migrations`/spike jobs did.
+- **Fix / solution:** Added `postgres:16` service + `TEST_DATABASE_URL=postgres://mirro:mirro@localhost:5432/mirro_test` to `quality`; helper creates a unique per-file database from an admin connection or ephemeral Docker locally. Added `tsconfig.test.json` so backend tests are strict-typechecked.
+- **Evidence:** `pnpm --filter @mirro/backend typecheck`, local `pnpm test` 129 Vitest green; CI workflow still matches `tests/scaffold/ci.test.mjs`.
+- **Follow-up:** Keep backend test count in `quality`; if startup time grows, split into a dedicated job with migration service.
