@@ -1,8 +1,8 @@
 # Mirro — Progress Tracker
 
-Status: v4 engineering docs reviewed; accepted review decisions applied to the docs; T0.1 scaffold, T0.2 contracts/board-schema, T0.3 migrations, T0.4 eval build-integrity and spikes S1–S2 implemented and green. This file tracks the document audit, decisions and the Phase 0 onward plan.
+Status: v4 engineering docs reviewed; accepted review decisions applied to the docs; T0.1 scaffold, T0.2 contracts/board-schema, T0.3 migrations, T0.4 eval build-integrity and spikes S1–S4 implemented and green. S5 deployment spike is next. This file tracks the document audit, decisions and the Phase 0 onward plan.
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
 
 ## 1. Scope reviewed
 
@@ -47,7 +47,7 @@ These were additive or clarifying only.
 | Phase | Scope | Status |
 |---|---|---|
 | Docs | Engineering constitution, architecture, contracts, ADRs | Reviewed; decisions applied; T0.1 planned |
-| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | T0.1–T0.4 and S1–S3 done; S4–S5 not started |
+| Phase 0 | T0.1 scaffold, T0.2 contracts/schema, T0.3 migrations, T0.4 CI build-integrity, spikes S1–S5 | T0.1–T0.4 and S1–S4 done; S5 pending |
 | Phase 1 | Backend skeleton, realtime, auth, eval hooks + gateway, web skeleton, eval harness, validation, persistence queue, recovery | Not started |
 | Phase 2 | Canvas tools, connectors/frames, pan/zoom, undo, presence, concurrency, compaction/retention | Not started |
 | Phase 3 | Offline, versions/history, comments, sharing/roles, journal/reapply | Not started |
@@ -122,18 +122,30 @@ These were additive or clarifying only.
 - **Limitations:** two provider clients stand in for browser tabs (no Playwright/keyboard binding); fallback/revert mutate live doc then update DB/audit (spike ordering; production gateway commit-then-publish/update-log is T1.4/T1.8/T4.5); no Stage-2 marker write-once validation (T1.7); no HTTP/worker/UI. In-memory Hocuspocus docs must be seeded while the doc is loaded (clients connected/direct connection), unlike persisted production docs.
 - **Verification:** `pnpm test:spike-s3` (11/11), `pnpm lint`, `pnpm typecheck`, `pnpm test` (104 Vitest + 11 scaffold), `pnpm test:migrations` (16), `pnpm test:build-integrity`, `pnpm test:spike-s1` (12) green.
 
-## 13. Immediate next steps
+## 13. S4 closeout (done)
 
-1. Run spikes S4–S5 (offline y-indexeddb/reconnect/demoted-role reset; deployment Vercel + Fly + Neon and V1–V10 verification), then freeze contracts at v1 after the S1–S5 report; breaking changes need an ADR.
-2. T1.1/T1.2 backend skeleton + realtime on S1 findings (T1.2/T1.7/T1.8 checklist in `docs/realtime-protocol.md` §8); T1.4 gateway; T1.5 web skeleton binding real eval hooks; T1.6 eval harness + first deployment.
-3. Keep `tests/spikes/s1` and `tests/spikes/s3` green on Hocuspocus/Yjs upgrades via CI; T1.2/T1.7/T1.8/T4.5 port only proven seams (do not import from `tests/spikes/`). Keep `react-konva` out of `apps/web`; T2.1 builds the imperative Konva renderer adapter.
+- **Tests/seams:** `tests/spikes/s4/` has `server.mjs` (real Hocuspocus 4.11 + PostgreSQL 16 auth/persistence with `onLoadDocument` replay, per-connection sync counters, commit-before-stateless saved ack, ack hold gate), `browser.mjs` (Vite build of the spike page, local static server, Playwright Chromium launch with Local Network Access checks disabled for fulfilled shells, offline reload helper), `fixtures.mjs`, `offline.html`, `src/offline-app.js`, and `offline.test.mjs` (5 browser tests). Root devDependency `y-indexeddb@9.0.12`; root script `pnpm test:spike-s4`; CI `spike-s4` job with `postgres:16` and Playwright Chromium.
+- **Offline/reload/reconnect proven:** real `context.setOffline(true)`, real `y-indexeddb` refresh, offline reload with the app shell fulfilled from disk while offline, offline edits merged with online peer edits on reconnect; both pages, the server doc and the replayed `board_updates` log converge with no duplicates. Status history records `Saved>Saving>Saved` for a held-ack edit and `Offline>Saving>Saved` after reload/reconnect; journal clears only after the ack covers all sent messages.
+- **Demotion/recovery proven:** after real `board_members` role demotion while offline, reconnect authenticates `readonly`; server records read-only drops and no offline edit enters the server doc, peer page, or `board_updates`; client writes recovery copy (journal + affected objects, no tokens) to IndexedDB before clearing local doc/persistence/journal, shows banner with unsaved count, downloads valid `mirro-recovery-<boardId>.json`, creates a fresh `Y.Doc`/new clientID and converges read-only with local IDB matching server/peer. Failed recovery write keeps local doc/journal, does not reset, and reports Offline (never Saved).
+- **Storm/idempotency proven:** three offline/online cycles converge; sending the next sync update twice increments both wire frames and server accepted count while `board_updates` gains one row (unique `update_id`), and the saved ack clears the journal. Viewer loaded as `role=viewer` stays read-only across offline/online cycles and receives live edits without triggering reset.
+- **Key findings/docs:** ADR-0001 §5 per-connection reset is required: keeping session-wide counters while the server resets `n` per socket left the storm test stuck `Saving`; the browser `class extends WebSocket` counting wrapper and `ArrayBuffer` stateless parsing are now exercised in Chromium (`docs/realtime-protocol.md` §5 updated). `docs/plans/S4-offline-spike.md` outcome filled. Playwright `route.fulfill()` + loopback WS is blocked by Chromium Local Network Access checks unless the launch flags disable them; `IndexeddbPersistence.clearData()` does not await `deleteDB`.
+- **Review:** five-axis review approved. Fixes: failed recovery status no longer falsely `Saved`; stateless ack document-name validation; patch journal `before`/`after` narrowed to changed fields; dead debug state removed (`countedSent`, `authenticationFailed`, temporary probe files); test asserts `Offline` on recovery failure.
+- **Mutation checks:** removing the `ackedN >= sentN` gate fails the save-status test; setting server `readOnly = false` fails the demoted-role test; session-global client counters against per-connection server acks failed the storm test before the fix.
+- **Limitations:** single-tab reset only; no service worker (offline shell fulfilled from disk), no 4400 reset path, no Reapply UI; recovery banner in-memory for current tab (record persists and downloads after reload; banner restore T1.9); recovery-write failure has no retry loop; no Fastify/eval harness.
+- **Verification:** `pnpm test:spike-s4` (5/5), `pnpm lint`, `pnpm typecheck`, `pnpm test` (104 Vitest + 11 scaffold), `pnpm test:build-integrity` all green.
 
-## 14. Open assumptions and risks
+## 14. Immediate next steps
+
+1. Run spike S5 (deployment Vercel + Fly + Neon and V1–V10 verification), then write the S1–S5 report and freeze contracts at v1; breaking changes need an ADR.
+2. T1.1/T1.2 backend skeleton + realtime on S1/S4 findings (T1.2/T1.7/T1.8 checklist in `docs/realtime-protocol.md` §8); T1.4 gateway; T1.5 web skeleton binding real eval hooks; T1.6 eval harness + first deployment.
+3. Keep `tests/spikes/s1`, `s3` and `s4` green on Hocuspocus/Yjs upgrades via CI; T1.2/T1.7/T1.8/T3.1/T4.5 port only proven seams (do not import from `tests/spikes/`). Keep `react-konva` out of `apps/web`; T2.1 builds the imperative Konva renderer adapter.
+
+## 15. Open assumptions and risks
 
 - Browser entry URL assumption: `/b/:boardId?token=<token>` (also `#token=`).
 - Backend host, PostgreSQL provider, default OpenRouter model and benchmark environment are not yet confirmed; user will provide Neon/Supabase, Vercel/Fly credentials and OpenRouter key for S5/live smoke.
-- S1 proved the validation/close/save-ack seams; S3 proved AI apply/undo/fallback/revert seams. Remaining risk is production port fidelity (BigInt sequence math, retry/error paths, browser WebSocket wrapper parity, both 4400 and 4409 codes, Stage-2 marker write-once validation, gateway commit ordering), covered by T1.2/T1.4/T1.7/T1.8/T4.5.
-- In-memory Hocuspocus docs in spikes must be seeded while loaded; production persistence owns reload and snapshot/update-log loading.
+- S1 proved the validation/close/save-ack seams; S3 proved AI apply/undo/fallback/revert seams; S4 proved offline IndexedDB/reload/reconnect, demotion recovery/reset and browser WebSocket counting parity. Remaining risk is production port fidelity (BigInt sequence math, retry/error paths, recovery-write retry and cross-tab reset, both 4400 and 4409 codes, Stage-2 marker write-once validation, gateway commit ordering), covered by T1.2/T1.4/T1.7/T1.8/T3.1/T4.5.
+- In-memory Hocuspocus docs in spikes must be seeded while loaded or replayed on `onLoadDocument`; production persistence owns reload and snapshot/update-log loading.
 - The shadow document roughly doubles per-board server memory; S2 measured client renderer memory only, so per-board server memory still needs measuring in T1.2/T5.1.
 - The eval harness must remain green against the deployed environment at every phase.
 - S2 is local headless software-rendered baseline noise; the renderer decision is based on the stable ~1.5x React heap ratio, but deployed 2,000-object frame time still depends on T2.1/T5.1 optimizations.

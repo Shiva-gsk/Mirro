@@ -201,3 +201,27 @@ Keep entries short. Do not include secrets, tokens or real board content.
 - **Fix / solution:** Connect clients and wait for sync before seeding through a direct connection (broadcast replication), and create an explicit `jobId` per job deriving the proposal from it. `directTransactor` now returns callback results needed by fallback/revert.
 - **Evidence:** Earlier failures reproduced; `pnpm test:spike-s3` 11/11; seeding connected clients receives baseline and server transactions broadcast to both clients.
 - **Follow-up:** Production persistence owns doc reload/seeding; always thread the real `job_id` into proposal IDs and `createdAt`.
+
+### 2026-12-23 — S4: Playwright `route.fulfill` shell blocks loopback WebSocket via Local Network Access
+- **Area:** S4 offline spike, `tests/spikes/s4/browser.mjs`, `offline.test.mjs`
+- **Symptom / problem:** Offline reload worked, but pages whose document was fulfilled by `context.route()` could not open the real loopback Hocuspocus WebSocket: the raw socket got `error`/close `1006`, and reconnect convergence timed out. A page served normally by the local static server connected fine.
+- **Root cause:** Chromium's Local Network Access / Private Network Access checks treat a document fulfilled via Playwright routing as a public source, so handshakes to `127.0.0.1` are blocked even after `context.setOffline(false)`.
+- **Fix / solution:** `launchBrowser()` launches Chromium with `--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessRespectPreflightResults,PrivateNetworkAccessSendPreflights,BlockInsecurePrivateNetworkRequests` (commented as spike-only) so fulfilled offline shells can reach the real loopback WebSocket. WebSocket, IndexedDB, PostgreSQL and browser offline state remain real; only the local-network address-space check is disabled.
+- **Evidence:** `reloadPageWithCachedShell` reconnect test passes and converges A/B/server/PostgreSQL; raw loopback WS probe opened only after the flag.
+- **Follow-up:** Do not copy this flag into production or as a substitute for a real service worker; production offline shell is T3.1/T3.2 (service worker/cached app shell).
+
+### 2026-12-23 — S4: Server saved-ack counters are per connection; reset client counters on reconnect
+- **Area:** S4 offline spike, `tests/spikes/s4/src/offline-app.js`, `server.mjs`, `docs/realtime-protocol.md` §5
+- **Symptom / problem:** After three offline/online cycles in the storm test, A was stuck in `Saving` with `sentN: 10`, `ackedN: 3`, `journalCount: 6` even though A, B, the server doc and PostgreSQL had converged. A stateless `saved` ack `n` arrived and advanced `ackedN` by only one per connection.
+- **Root cause:** The Hocuspocus server counts accepted Sync Step2/Update messages per WebSocket connection (`acceptedCounts` keyed by connection) and restarts `n` at 1 after every reconnect, while the spike client accumulated `sentN`/`ackedN` across reconnects in one session. The ack mapping therefore lagged and never satisfied `ackedN >= sentN`.
+- **Fix / solution:** Follow ADR-0001 §5 literally: reset `sentN`, `ackedN` and `revisionAtLastSend` when a new counting WebSocket is created (each reconnect), matching the server's per-connection counter. The new connection's Sync Step2 carries offline edits and its ack clears the journal; messages on inactive sockets are ignored. If a client ever keeps session-wide counters, it must map `socket.sentBase + n` instead (documented in `realtime-protocol.md` §5).
+- **Evidence:** `tests/spikes/s4/offline.test.mjs` storm/reconnect tests pass; the earlier session-wide counter implementation failed with the `Saving` state above until fixed.
+- **Follow-up:** T1.2/T3.1 must keep the server and client reset scopes identical (per connection), or define an explicit session-ack contract; test reconnect storms and journal clearing after reconnect.
+
+### 2026-12-23 — S4: Hocuspocus unloads in-memory docs; replay committed updates in `onLoadDocument`
+- **Area:** S4 offline spike, `tests/spikes/s4/server.mjs`, `src/offline-app.js`
+- **Symptom / problem:** A directly seeded baseline document disappeared when the direct connection closed, and tests reading server state could see a fresh empty doc. Also `IndexeddbPersistence.clearData()` returned before the underlying `deleteDatabase` request completed, racing the post-reset check of stored state.
+- **Root cause:** Hocuspocus drops an unloaded document when its last connection disconnects unless persistence reloads it; the spike uses a real PostgreSQL update log, so `onLoadDocument` must replay `board_updates`. y-indexeddb's `clearData()` triggers `deleteDB` without awaiting it.
+- **Fix / solution:** `onLoadDocument` selects committed `board_updates` for the board ordered by `sequence` and applies them to the new Y.Doc before serving; `seedServerDocument` seeds through a direct connection and tests call `realtime.flush()` to commit. Demotion reset awaits `oldPersistence.clearData()`, then explicitly awaits `indexedDB.deleteDatabase(boardDbName)` (and the journal DB) before creating the fresh doc/persistence.
+- **Evidence:** Offline reload/reconnect and demotion reset tests pass; server doc equals replayed PostgreSQL log; post-reset stored board state has no old edits and a new `clientID`.
+- **Follow-up:** Production T1.2/T1.8 still owns snapshot + tail loading and compaction; reset flows in T1.9/T3.1 must await deletion explicitly and ensure sibling tabs are coordinated.
