@@ -1,6 +1,6 @@
 # Mirro — Progress Tracker
 
-Status: v4 engineering docs reviewed; accepted review decisions applied to the docs; T0.1 scaffold, T0.2 contracts/board-schema, T0.3 migrations, T0.4 eval build-integrity and spikes S1–S4 implemented and green. S5 deployment spike is next. This file tracks the document audit, decisions and the Phase 0 onward plan.
+Status: v4 engineering docs reviewed; accepted review decisions applied to the docs; T0.1 scaffold, T0.2 contracts/board-schema, T0.3 migrations, T0.4 eval build-integrity and spikes S1–S5 implemented and green. Phase 0 complete: `docs/spike-report.md` written and contracts frozen at v1 (`docs/contracts-v1.md`). S5 live V1–V4 and V7–V14 pass; V5/V6 are blocked by the Fly trial account force-stopping the machine every ~5 min (see §14). Phase 1 T1.1/T1.2 are next. This file tracks the document audit, decisions and the Phase 0 onward plan.
 
 Last updated: 2026-12-23
 
@@ -134,13 +134,31 @@ These were additive or clarifying only.
 - **Limitations:** single-tab reset only; no service worker (offline shell fulfilled from disk), no 4400 reset path, no Reapply UI; recovery banner in-memory for current tab (record persists and downloads after reload; banner restore T1.9); recovery-write failure has no retry loop; no Fastify/eval harness.
 - **Verification:** `pnpm test:spike-s4` (5/5), `pnpm lint`, `pnpm typecheck`, `pnpm test` (104 Vitest + 11 scaffold), `pnpm test:build-integrity` all green.
 
-## 14. Immediate next steps
+## 14. S5 closeout (done with environment blockers; Phase 0 exit met)
 
-1. Run spike S5 (deployment Vercel + Fly + Neon and V1–V10 verification), then write the S1–S5 report and freeze contracts at v1; breaking changes need an ADR.
-2. T1.1/T1.2 backend skeleton + realtime on S1/S4 findings (T1.2/T1.7/T1.8 checklist in `docs/realtime-protocol.md` §8); T1.4 gateway; T1.5 web skeleton binding real eval hooks; T1.6 eval harness + first deployment.
-3. Keep `tests/spikes/s1`, `s3` and `s4` green on Hocuspocus/Yjs upgrades via CI; T1.2/T1.7/T1.8/T3.1/T4.5 port only proven seams (do not import from `tests/spikes/`). Keep `react-konva` out of `apps/web`; T2.1 builds the imperative Konva renderer adapter.
+- **Tests/seams:** `tests/spikes/s5/deploy/hello-server.mjs` (`parseEnv`, `startHelloServer`; real HTTP + `ws` + PostgreSQL `s5_hello_objects`, `/healthz`, `/readyz`, `/api/config`, `/api/eval/session` gated by `EVAL_MODE`, probe, Origin allowlist/CORS, 256 KB body limit, heartbeat, sync-step2), `tests/spikes/s5/web/` minimal Vite hello page + `vercel.json` rewrite/CSP, `tests/spikes/s5/deploy/Dockerfile` + `fly.toml`, `tests/spikes/s5/verify-live.mjs` (V1–V4/V7–V14) and `idle-check.mjs` (V5/V6). Root script `pnpm test:spike-s5`; CI `spike-s5` job with `postgres:16`.
+- **Live deployment:** Vercel project `mirro` production `https://mirro-seven-dusky.vercel.app` (eval build) and preview `https://mirro-ojn7jdtpm-shiva-gsks-projects.vercel.app` (non-eval, Deployment Protection); Fly app `mirro`, machine `83d3252a195018`, region `iad`, health check `GET /readyz` every 15 s, `auto_stop_machines = "off"`, `min_machines_running = 1`; Neon PostgreSQL 18.7 in `us-east-2` with `001_initial` applied (16 tables + `schema_migrations`); backend `https://mirro.fly.dev`, WS `wss://mirro.fly.dev/realtime`. Runbook `docs/deployment-runbook.md`; measurements `docs/deployment-report.md`.
+- **Live results:** `verify-live.mjs` run `ebe480bc-mxzym0oh` passed V1–V4 and V7–V14: REST rewrite preserves 10 statuses, Authorization, 256 KB limit (p95 +64 ms); direct WSS from the Vercel page with two browsers; Origin allowlist/CSP; Vercel WSS negative control rejected; 4 MB sync-step2 acked in 12.87 s; brotli 58.5% and permessage-deflate; restart reconnect 4.26 s after `/readyz` with no lost/duplicate Saved objects; V10 PASS* cross-region (`iad` → Neon `us-east-2`, DB ~12.7 ms); eval flags (`eval_mode:true`, `window.__mirro`, DOM mirror); normal preview bundle clean + preview protected + Fly 403; secret scan 0 matches with `AI_API_KEY` only on Fly.
+- **V5/V6 blocked:** Fly trial account force-stops the machine every ~5 min (`Trial machine stopping... add a credit card`) with ~15–20 s restarts. `idle-check.mjs`: V5 FAIL (14 pings over 260,211 ms, avg 20,016 ms; raw WS closed; page reconnected twice after restarts but 9,713 ms > 5 s; no page/console errors); V6 FAIL (after 30-min wait first calls 200 but 4.7–10.3 s vs <500 ms/<1 s thresholds; machine restarted 13:39:38 → 13:39:56 UTC during the wait, so no 30-min no-sleep window). Recorded honestly; re-run after Fly billing or host change before T1.6.
+- **Deviations/caveats:** V10 cross-region (supplied Neon `us-east-2`, Fly `ord` deprecated → `iad`); V12/V13 preview rewrite still targets production backend though Deployment Protection + Fly origin 403 block use; `/readyz` health check warms Neon only while the machine runs; Windows `vercel build` fails (`cmd.exe ENOENT`) so source deploys via JS CLI used; `.env.s5.local` gitignored.
+- **Docs/ADR/report:** `docs/deployment-report.md`, `docs/deployment-runbook.md`, `docs/plans/S5-deployment-spike.md` outcome, ADR-0002 rev 2 (billing/always-on, region pairing, health-check warmth, preview isolation, Windows CLI), `docs/spike-report.md` (S1–S5, Phase 0 exit), `learnings.md` S5 entries. No production code or shared contracts changed by S5; `tests/spikes/s5` is throwaway reference.
+- **Review/mutations:** Five-axis review completed; mutation checks removing the WS Origin allowlist and accepting any WS token each failed `WebSocket rejects bad origins/paths and unauthorized sockets`; earlier fixes: invalid-URL 400 response, temp build dirs in `web.test.mjs`, lint globals/cleanup.
+- **Limitations:** shared `S5_WS_TOKEN` for all roles (spike only); `s5_hello_objects` disposable (drop before production); no separate deployed non-eval backend; no CI perf/live gate; V5/V6 must be re-run on a paid/always-on host.
+- **Verification:** `pnpm lint`, `pnpm typecheck`, `pnpm test` (107 Vitest + 11 scaffold), `pnpm build`, `pnpm test:build-integrity`, `pnpm test:migrations` (16/16), `pnpm test:spike-s1` (12/12), `pnpm test:spike-s2` (fixture 3 + snapshot 2 + benchmark -> imperative Konva), `pnpm test:spike-s3` (11/11), `pnpm test:spike-s4` (5/5), `pnpm test:spike-s5` (9/9) all green.
 
-## 15. Open assumptions and risks
+## 15. Contract v1 freeze (done, 2026-12-23)
+
+- `CONTRACT_VERSION = "1.0.0"` exported from `@mirro/contracts`; `packages/contracts` and `packages/board-schema` manifests bumped to `1.0.0`; `docs/contracts-v1.md` records the frozen surface, additive-only rules and changelog; `docs/api-contract.md` and T0.2 plan note the freeze; `packages/contracts/test/contract-v1.test.ts` guards version + frozen runtime exports (3 tests; Vitest total now 107).
+- Pre-freeze additive change already included: optional finite `createdAt` on `strictBoardObjectDraftSchema` (S3).
+
+## 16. Immediate next steps
+
+1. Phase 1 starts at T1.1/T1.2: write per-task plans/seams first (TDD), then backend skeleton (Fastify, config, logging, `/healthz` + `/readyz`, migrations runner) and realtime module on S1/S4 findings (T1.2/T1.7/T1.8 checklist in `docs/realtime-protocol.md` §8). Do not import `tests/spikes/**`.
+2. T1.3 auth; T1.4 gateway + eval hooks; T1.5 web skeleton binding real eval hooks; T1.6 eval harness + first deployment. Before T1.6, fix Fly billing/always-on host and region pairing, re-run V5/V6/V10, and isolate preview deployment config.
+3. Keep `tests/spikes/s1`, `s3`, `s4` and `s5` green on Hocuspocus/Yjs upgrades via CI; T1.2/T1.7/T1.8/T3.1/T4.5 port only proven seams. Keep `react-konva` out of `apps/web`; T2.1 builds the imperative Konva renderer adapter.
+4. Do not change frozen contracts silently; additive changes need tests + changelog entry, breaking changes need ADR + major bump.
+
+## 17. Open assumptions and risks
 
 - Browser entry URL assumption: `/b/:boardId?token=<token>` (also `#token=`).
 - Backend host, PostgreSQL provider, default OpenRouter model and benchmark environment are not yet confirmed; user will provide Neon/Supabase, Vercel/Fly credentials and OpenRouter key for S5/live smoke.
