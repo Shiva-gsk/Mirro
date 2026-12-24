@@ -8,8 +8,18 @@ import Fastify, {
   type FastifyServerOptions,
 } from "fastify";
 import type { Pool } from "pg";
+import { HttpError } from "./api/errors.js";
+import { registerBoardObjectRoutes } from "./api/board-objects-routes.js";
+import { registerCommentRoutes } from "./api/comment-routes.js";
+import { registerEvalRoutes } from "./api/eval-routes.js";
+import { registerVersionRoutes } from "./api/version-routes.js";
+import { registerWorkspaceRoutes } from "./api/workspace-routes.js";
+import { registerAiRoutes } from "./ai/routes.js";
+import { registerAuthRoutes } from "./auth/routes.js";
 import type { BackendConfig } from "./config.js";
+import { createMutationGateway } from "./gateway/mutation-gateway.js";
 import { checkMigrations } from "./migrations.js";
+import type { RealtimeServer } from "./realtime/server.js";
 
 const SAFE_REQUEST_ID = /^[A-Za-z0-9._-]{1,128}$/;
 
@@ -17,6 +27,7 @@ export interface BuildAppOptions {
   config: BackendConfig;
   pool: Pool;
   logger?: FastifyBaseLogger;
+  realtime?: RealtimeServer;
 }
 
 interface ErrorEnvelope {
@@ -122,6 +133,12 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   });
 
   app.setErrorHandler((caught, request, reply) => {
+    if (caught instanceof HttpError) {
+      void reply
+        .code(caught.statusCode)
+        .send(errorEnvelope(caught.code, caught.message, request.id));
+      return;
+    }
     const error = caught as FastifyError;
     const statusCode = error.statusCode ?? 500;
     if (statusCode === 413) {
@@ -210,6 +227,22 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     eval_mode: config.evalMode,
     ai_enabled: Boolean(config.aiApiKey && config.aiModel),
   }));
+
+  const gateway = createMutationGateway({
+    pool,
+    ...(options.realtime ? { realtime: options.realtime } : {}),
+  });
+  registerAuthRoutes(app, { pool, config });
+  registerEvalRoutes(app, { pool, config });
+  registerWorkspaceRoutes(app, {
+    pool,
+    config,
+    ...(options.realtime ? { realtime: options.realtime } : {}),
+  });
+  registerBoardObjectRoutes(app, { pool, gateway });
+  registerVersionRoutes(app, { pool, config, gateway });
+  registerCommentRoutes(app, { pool });
+  registerAiRoutes(app, { pool, config, gateway });
 
   return app;
 }
