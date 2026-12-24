@@ -120,7 +120,11 @@ export interface BoardPersistQueueOptions {
 }
 
 export class BoardPersistQueue {
-  private readonly pending: PersistEntry[] = [];
+  private readonly pending: Array<{
+    entry: PersistEntry;
+    resolve?: (result: CommitResult) => void;
+    reject?: (error: unknown) => void;
+  }> = [];
   private flushPromise: Promise<void> | null = null;
   private readonly maxBatchSize: number;
   private readonly onCommitted: (result: CommitResult) => void;
@@ -134,9 +138,16 @@ export class BoardPersistQueue {
   }
 
   enqueue(entry: PersistEntry): PersistEntry {
-    this.pending.push(entry);
+    this.pending.push({ entry });
     this.schedule();
     return entry;
+  }
+
+  enqueueAndWait(entry: PersistEntry): Promise<CommitResult> {
+    return new Promise<CommitResult>((resolve, reject) => {
+      this.pending.push({ entry, resolve, reject });
+      this.schedule();
+    });
   }
 
   schedule(): Promise<void> {
@@ -152,12 +163,37 @@ export class BoardPersistQueue {
     return this.flushPromise;
   }
 
+  private async commitWithRetry(entries: PersistEntry[]): Promise<CommitResult> {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        return await commitBatch(this.options.pool, this.options.boardId, entries);
+      } catch (error) {
+        lastError = error;
+        if (attempt < 3) {
+          await new Promise((resolve) => setTimeout(resolve, attempt * 50));
+        }
+      }
+    }
+    throw lastError;
+  }
+
   private async drain(): Promise<void> {
     await Promise.resolve();
     while (this.pending.length > 0) {
-      const batch = this.pending.splice(0, this.maxBatchSize);
-      const result = await commitBatch(this.options.pool, this.options.boardId, batch);
-      this.onCommitted(result);
+      const batchItems = this.pending.splice(0, this.maxBatchSize);
+      try {
+        const result = await this.commitWithRetry(batchItems.map((item) => item.entry));
+        this.onCommitted(result);
+        for (const item of batchItems) {
+          item.resolve?.(result);
+        }
+      } catch (error) {
+        for (const item of batchItems) {
+          item.reject?.(error);
+        }
+        throw error;
+      }
     }
   }
 

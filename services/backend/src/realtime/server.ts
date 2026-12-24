@@ -11,16 +11,23 @@ import type WebSocket from "ws";
 import { WebSocketServer } from "ws";
 import * as Y from "yjs";
 import type { BackendConfig } from "../config.js";
-import { extractSyncPayload, parseEnvelope, SyncType } from "./envelope.js";
+import { extractSyncPayload, MessageType, parseEnvelope, SyncType } from "./envelope.js";
 import { loadBoardDocument } from "./loader.js";
 import { BoardPersistQueue, type CommitResult } from "./persist-queue.js";
+import {
+  rebuildShadowDoc,
+  repairDocument,
+  validateUpdateOnShadow,
+  validateUpdateStage1,
+} from "./validation.js";
 
 export interface RealtimeContext {
-  kind: "connection";
+  kind: "connection" | "gateway";
   boardId: string;
   userId: string;
   role: "owner" | "editor" | "commenter" | "viewer";
   actorId: string;
+  skipPersist?: boolean;
 }
 
 export interface CreateRealtimeOptions {
@@ -32,12 +39,20 @@ export interface RealtimeServer {
   attach(httpServer: HttpServer): void;
   destroy(): Promise<void>;
   flush(): Promise<void>;
-  stats(): { documents: number; connections: number; queues: number };
+  stats(): {
+    documents: number;
+    connections: number;
+    queues: number;
+    rejectedCount: number;
+    repairedCount: number;
+  };
   getLiveDocument(boardId: string): Y.Doc | undefined;
   openDirectConnection(
     boardId: string,
     context: RealtimeContext,
   ): Promise<DirectConnection>;
+  closeUserConnections(boardId: string, userId: string, code?: number, reason?: string): void;
+  getPersistQueue(boardId: string): BoardPersistQueue;
 }
 
 function boardIdFromDocumentName(documentName: string): string | undefined {
@@ -107,17 +122,61 @@ function rejectConnection(connection: Connection<RealtimeContext>, code: 4400 | 
   throw error;
 }
 
+const ALLOWED_MESSAGE_TYPES = new Set<number>([
+  MessageType.Sync,
+  MessageType.Awareness,
+  MessageType.Auth,
+  MessageType.QueryAwareness,
+  MessageType.Close,
+]);
+
 export function createRealtime(options: CreateRealtimeOptions): RealtimeServer {
   const { pool, config } = options;
   const queues = new Map<string, BoardPersistQueue>();
+  const shadows = new Map<string, Y.Doc>();
   const acceptedCounts = new WeakMap<Connection<RealtimeContext>, number>();
   const pendingAcks = new Map<
     string,
     Array<{ connection: Connection<RealtimeContext>; sequence: number }>
   >();
+  const activeConnections = new Map<string, Connection<RealtimeContext>>();
+  const rejectionStrikes = new Map<string, number[]>();
   const allowedOrigins = new Set(config.allowedOrigins);
   let attachedServer: HttpServer | undefined;
   let destroyed = false;
+  let rejectedCount = 0;
+  let repairedCount = 0;
+
+  function getOrCreateQueue(boardId: string): BoardPersistQueue {
+    let queue = queues.get(boardId);
+    if (!queue) {
+      queue = new BoardPersistQueue({
+        pool,
+        boardId,
+        maxBatchSize: 50,
+        onCommitted(result) {
+          sendCommittedAcks(result);
+        },
+      });
+      queues.set(boardId, queue);
+    }
+    return queue;
+  }
+
+  function recordRejection(userId: string): void {
+    rejectedCount += 1;
+    const now = Date.now();
+    const recent = (rejectionStrikes.get(userId) ?? []).filter((ts) => now - ts < 60_000);
+    recent.push(now);
+    rejectionStrikes.set(userId, recent);
+  }
+
+  function isUserBlocked(userId: string): boolean {
+    const now = Date.now();
+    const recent = (rejectionStrikes.get(userId) ?? []).filter((ts) => now - ts < 60_000);
+    rejectionStrikes.set(userId, recent);
+    return recent.length >= 3;
+  }
 
   const hocuspocus = new Hocuspocus<RealtimeContext>({
     name: "mirro",
@@ -133,8 +192,17 @@ export function createRealtime(options: CreateRealtimeOptions): RealtimeServer {
       if (!context) {
         throw new Error("unauthorized");
       }
+      if (isUserBlocked(context.userId)) {
+        throw new Error("temporarily blocked");
+      }
       connectionConfig.readOnly = isRealtimeRoleReadOnly(context.role);
       return context;
+    },
+    connected: async ({ connection }) => {
+      activeConnections.set(connection.socketId, connection);
+    },
+    onDisconnect: async ({ socketId }) => {
+      activeConnections.delete(socketId);
     },
     onLoadDocument: async ({ document, documentName }) => {
       const boardId = boardIdFromDocumentName(documentName);
@@ -142,13 +210,20 @@ export function createRealtime(options: CreateRealtimeOptions): RealtimeServer {
         throw new Error("unknown board");
       }
       const loaded = await loadBoardDocument(pool, boardId);
-      Y.applyUpdate(document, Y.encodeStateAsUpdate(loaded));
+      const state = Y.encodeStateAsUpdate(loaded);
+      if (state.byteLength > 0) {
+        Y.applyUpdate(document, state);
+      }
+      shadows.set(boardId, rebuildShadowDoc(document));
       return document;
     },
-    beforeHandleMessage: async ({ connection, update, documentName }) => {
-      if (connection.readOnly) {
-        return;
+    afterUnloadDocument: async ({ documentName }) => {
+      const boardId = boardIdFromDocumentName(documentName);
+      if (boardId) {
+        shadows.delete(boardId);
       }
+    },
+    beforeHandleMessage: async ({ connection, update, documentName, document }) => {
       const boardId = boardIdFromDocumentName(documentName);
       if (!boardId) {
         rejectConnection(connection, 4400, "rejected:unknown-board");
@@ -158,12 +233,20 @@ export function createRealtime(options: CreateRealtimeOptions): RealtimeServer {
       try {
         envelope = parseEnvelope(update);
       } catch {
+        recordRejection(connection.context.userId);
         rejectConnection(connection, 4400, "rejected:malformed-envelope");
       }
-      if (envelope.messageType === 5) {
-        rejectConnection(connection, 4400, "rejected:client-stateless");
+
+      if (!ALLOWED_MESSAGE_TYPES.has(envelope.messageType)) {
+        recordRejection(connection.context.userId);
+        rejectConnection(connection, 4400, "rejected:disallowed-message-type");
       }
-      if (envelope.messageType === 0) {
+
+      if (connection.readOnly) {
+        return;
+      }
+
+      if (envelope.messageType === MessageType.Sync) {
         if (
           envelope.syncType !== SyncType.Step2 &&
           envelope.syncType !== SyncType.Update
@@ -174,39 +257,60 @@ export function createRealtime(options: CreateRealtimeOptions): RealtimeServer {
         try {
           payload = extractSyncPayload(update);
         } catch {
+          recordRejection(connection.context.userId);
           rejectConnection(connection, 4400, "rejected:malformed-envelope");
         }
-        if (payload.byteLength > config.yjsUpdateLimitBytes) {
-          rejectConnection(connection, 4400, "rejected:update-too-large");
+
+        const isSyncStep2 = envelope.syncType === SyncType.Step2;
+        const stage1 = validateUpdateStage1(payload, isSyncStep2, {
+          yjsUpdateLimitBytes: config.yjsUpdateLimitBytes,
+          yjsSyncStep2LimitBytes: config.yjsSyncStep2LimitBytes,
+        });
+        if (!stage1.ok) {
+          recordRejection(connection.context.userId);
+          rejectConnection(connection, stage1.code, stage1.reason);
+        }
+
+        const shadow = shadows.get(boardId) ?? rebuildShadowDoc(document);
+        shadows.set(boardId, shadow);
+        const stage2 = validateUpdateOnShadow(shadow, document, payload);
+        if (!stage2.ok) {
+          shadows.set(boardId, rebuildShadowDoc(document));
+          if (stage2.code === 4400) {
+            recordRejection(connection.context.userId);
+          }
+          rejectConnection(connection, stage2.code, stage2.reason);
         }
       }
     },
-    onChange: async ({ documentName, update, connection, transactionOrigin }) => {
-      if (
-        typeof transactionOrigin === "object" &&
-        transactionOrigin !== null &&
-        "source" in transactionOrigin &&
-        transactionOrigin.source !== "connection"
-      ) {
-        return;
-      }
+    onChange: async ({ document, documentName, update, connection, transactionOrigin }) => {
       const boardId = boardIdFromDocumentName(documentName);
       if (!boardId) {
         return;
       }
-      const updateId = createHash("sha256").update(update).digest("hex");
-      let queue = queues.get(boardId);
-      if (!queue) {
-        queue = new BoardPersistQueue({
-          pool,
-          boardId,
-          maxBatchSize: 50,
-          onCommitted(result) {
-            sendCommittedAcks(result);
-          },
-        });
-        queues.set(boardId, queue);
+
+      const originObj =
+        typeof transactionOrigin === "object" && transactionOrigin !== null
+          ? (transactionOrigin as { source?: string; context?: RealtimeContext })
+          : undefined;
+
+      if (originObj?.source === "local") {
+        const shadow = shadows.get(boardId);
+        if (shadow) {
+          Y.applyUpdate(shadow, update);
+        }
+        if (originObj.context?.skipPersist) {
+          return;
+        }
       }
+
+      if (originObj?.source && originObj.source !== "connection" && originObj.source !== "local") {
+        return;
+      }
+
+      const queue = getOrCreateQueue(boardId);
+      const updateId = createHash("sha256").update(update).digest("hex");
+
       if (connection) {
         const next = (acceptedCounts.get(connection) ?? 0) + 1;
         acceptedCounts.set(connection, next);
@@ -215,12 +319,30 @@ export function createRealtime(options: CreateRealtimeOptions): RealtimeServer {
           { connection, sequence: next },
         ]);
       }
+
       queue.enqueue({
         updateId,
         payload: update,
-        origin: "user",
-        ...(connection ? { actorId: connection.context.actorId } : {}),
+        origin: originObj?.context?.kind === "gateway" ? "eval" : "user",
+        ...(connection
+          ? { actorId: connection.context.actorId }
+          : originObj?.context?.actorId
+            ? { actorId: originObj.context.actorId }
+            : {}),
       });
+
+      if (originObj?.source === "connection") {
+        const repaired = repairDocument(document, config.maxObjectsPerBoard);
+        if (repaired.update && repaired.repairs.length > 0) {
+          repairedCount += repaired.repairs.length;
+          const repairUpdateId = createHash("sha256").update(repaired.update).digest("hex");
+          queue.enqueue({
+            updateId: repairUpdateId,
+            payload: repaired.update,
+            origin: "repair",
+          });
+        }
+      }
     },
   });
 
@@ -285,6 +407,8 @@ export function createRealtime(options: CreateRealtimeOptions): RealtimeServer {
         documents: hocuspocus.getDocumentsCount(),
         connections: hocuspocus.getConnectionsCount(),
         queues: queues.size,
+        rejectedCount,
+        repairedCount,
       };
     },
     getLiveDocument(boardId: string) {
@@ -295,6 +419,16 @@ export function createRealtime(options: CreateRealtimeOptions): RealtimeServer {
         throw new Error("unknown board");
       }
       return hocuspocus.openDirectConnection(`board:${boardId}`, context);
+    },
+    closeUserConnections(boardId: string, userId: string, code = 4001, reason = "role-changed") {
+      for (const conn of activeConnections.values()) {
+        if (conn.context.boardId === boardId && conn.context.userId === userId) {
+          conn.webSocket.close(code, reason);
+        }
+      }
+    },
+    getPersistQueue(boardId: string) {
+      return getOrCreateQueue(boardId);
     },
   };
 }
