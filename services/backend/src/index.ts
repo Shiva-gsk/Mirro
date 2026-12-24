@@ -2,6 +2,7 @@ import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { buildApp } from "./app.js";
 import { loadConfig, type BackendConfig } from "./config.js";
+import { createRealtime } from "./realtime/server.js";
 
 export const backendName = "@mirro/backend";
 
@@ -12,7 +13,11 @@ export async function startBackend(config: BackendConfig = loadConfig()) {
     connectionTimeoutMillis: 5_000,
   });
   const app = buildApp({ config, pool });
+  const realtime = config.processRole === "worker" ? undefined : createRealtime({ pool, config });
   await app.listen({ port: config.port, host: "0.0.0.0" });
+  if (realtime) {
+    realtime.attach(app.server);
+  }
 
   let closing = false;
   const shutdown = async (signal: string) => {
@@ -22,6 +27,7 @@ export async function startBackend(config: BackendConfig = loadConfig()) {
     closing = true;
     app.log.info({ signal }, "shutting down backend");
     try {
+      await realtime?.destroy();
       await app.close();
     } catch (error) {
       app.log.error({ error_name: error instanceof Error ? error.name : "unknown" }, "shutdown failed");
