@@ -1,8 +1,11 @@
+import { createRoot } from "react-dom/client";
+import { App } from "./App.js";
 import { webAppName } from "./index.js";
 
-const app = document.querySelector<HTMLDivElement>("#app");
-if (app) {
-  app.dataset.app = webAppName;
+const container = document.querySelector<HTMLDivElement>("#app");
+if (container) {
+  container.dataset.app = webAppName;
+  createRoot(container).render(<App />);
 }
 
 if (import.meta.env.VITE_EVAL_MODE === "true") {

@@ -10,6 +10,10 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@hocuspocus/provider": "4.11.0",
+    "@mirro/board-schema": "workspace:*",
+    "@mirro/contracts": "workspace:*",
+    "y-indexeddb": "9.0.12",
     "yjs": "13.6.33"
   }
 }

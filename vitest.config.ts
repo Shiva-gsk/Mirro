@@ -9,6 +9,7 @@ export default defineConfig({
     alias: {
       "@mirro/board-schema": path.join(root, "packages/board-schema/src/index.ts"),
       "@mirro/contracts": path.join(root, "packages/contracts/src/index.ts"),
+      "@mirro/crdt-client": path.join(root, "packages/crdt-client/src/index.ts"),
     },
   },
   test: {

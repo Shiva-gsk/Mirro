@@ -1,3 +1,5 @@
+import type { BoardClient } from "@mirro/crdt-client";
+
 const EVAL_BADGE_TEXT = "Evaluation mode";
 const BOARD_OBJECTS_TESTID = "board-objects";
 const EVAL_GLOBAL_KEY = "__mirro" as const;
@@ -19,18 +21,78 @@ declare global {
   }
 }
 
+let activeClient: BoardClient | null = null;
+let mirrorList: HTMLUListElement | null = null;
+let rafScheduled = false;
+let unsubscribeClient: (() => void) | null = null;
+
 function boardNotLoaded(): never {
   throw new Error("Board is not loaded; eval hooks are only available on a mounted board");
 }
 
+function renderMirror(): void {
+  rafScheduled = false;
+  if (!mirrorList) {
+    return;
+  }
+  const objects = activeClient ? activeClient.getObjects() : [];
+  const fragment = document.createDocumentFragment();
+  for (const obj of objects) {
+    const li = document.createElement("li");
+    li.dataset.objectId = obj.id;
+    li.dataset.type = obj.type;
+    li.dataset.x = String(obj.x);
+    li.dataset.y = String(obj.y);
+    li.dataset.w = String(obj.w);
+    li.dataset.h = String(obj.h);
+    li.textContent = obj.text;
+    fragment.append(li);
+  }
+  mirrorList.replaceChildren(fragment);
+}
+
+function scheduleMirrorRender(): void {
+  if (rafScheduled || !mirrorList) {
+    return;
+  }
+  rafScheduled = true;
+  requestAnimationFrame(renderMirror);
+}
+
+function generateClientObjectId(): string {
+  const random = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+  return `obj_${random}`;
+}
+
 function createEvalHooks(): EvalHooks {
   return {
-    getObjects: () => [],
-    connection: () => "offline",
-    unsyncedCount: () => 0,
-    createSticky: () => boardNotLoaded(),
-    patch: () => boardNotLoaded(),
-    peers: () => [],
+    getObjects: () => (activeClient ? activeClient.getObjects() : []),
+    connection: () => (activeClient ? activeClient.getConnectionState() : "offline"),
+    unsyncedCount: () => (activeClient ? activeClient.getUnsyncedCount() : 0),
+    createSticky: ({ x, y, text }) => {
+      if (!activeClient) {
+        boardNotLoaded();
+      }
+      const existing = activeClient.getObjects();
+      const maxZ = existing.reduce((acc, item) => Math.max(acc, item.z), 0);
+      activeClient.createObject({
+        id: generateClientObjectId(),
+        type: "sticky",
+        x,
+        y,
+        w: 200,
+        h: 160,
+        z: maxZ + 1,
+        text,
+      });
+    },
+    patch: (id, fields) => {
+      if (!activeClient) {
+        boardNotLoaded();
+      }
+      activeClient.patchObject(id, fields);
+    },
+    peers: () => (activeClient ? activeClient.getPeers() : []),
   };
 }
 
@@ -53,8 +115,20 @@ function installEvalSurface(): void {
   mirror.dataset.testid = BOARD_OBJECTS_TESTID;
   mirror.hidden = true;
   document.body.append(mirror);
+  mirrorList = mirror;
 
   window[EVAL_GLOBAL_KEY] = createEvalHooks();
+
+  window.addEventListener("mirro:board-mounted", (event: Event) => {
+    const custom = event as CustomEvent<BoardClient | null>;
+    unsubscribeClient?.();
+    unsubscribeClient = null;
+    activeClient = custom.detail;
+    if (activeClient) {
+      unsubscribeClient = activeClient.subscribe(scheduleMirrorRender);
+    }
+    scheduleMirrorRender();
+  });
 }
 
 async function backendEvalModeEnabled(): Promise<boolean> {
