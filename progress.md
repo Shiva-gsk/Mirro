@@ -176,3 +176,11 @@ These were additive or clarifying only.
 - **Review/mutations:** Five-axis review approved. Mutation checks: disable worker-role requirement, bypass `/readyz` DB failure gate, bypass migration check, log full URL (query secret leak), remove `X-Request-Id` response header - each failed its intended test; restored.
 - **Verification:** `pnpm lint`, `pnpm typecheck`, `pnpm test` (129 Vitest + 11 scaffold), `pnpm test:migrations` (16/16), `pnpm build` green.
 - **Deviation/limitations:** no separate `src/logger.ts` (logging hooks in `app.ts`); Fastify 5.12 `LogController` replaces deprecated top-level `disableRequestLogging`; `/readyz` opens a fresh client inside `checkMigrations`; realtime attaches in T1.2.
+
+## 19. T1.2 realtime module (partial, 2026-12-24)
+
+- **Plan:** `docs/plans/T1.2-realtime-module.md`.
+- **Delivered:** Hocuspocus wire-envelope parser, exact sync-payload extraction, PostgreSQL snapshot/tail document loader, per-board FIFO persistence queue, BigInt-safe gap-free sequence allocation, in-batch and committed update dedupe, Hocuspocus/Fastify `/realtime` attachment, eval/session token role resolution, viewer/commenter read-only policy, direct-connection seam, live update queueing and graceful shutdown.
+- **Commits:** `0804aa1` envelope parsing, `e29e70a` persist queue, `4558bca` realtime server attachment.
+- **Verification:** `pnpm test` 137/137; `pnpm lint`; `pnpm typecheck`; `pnpm build`.
+- **Remaining:** T1.7 shadow validation and explicit close codes, T1.8 retry/fault injection and commit-before-ack completion, full provider/browser sync and read-only mutation tests. The Hocuspocus live test currently proves auth resolution and raw upgrade only; established spike evidence remains in `tests/spikes/s1`, `s3` and `s4`.

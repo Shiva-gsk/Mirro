@@ -289,3 +289,11 @@ Keep entries short. Do not include secrets, tokens or real board content.
 - **Fix / solution:** Added `postgres:16` service + `TEST_DATABASE_URL=postgres://mirro:mirro@localhost:5432/mirro_test` to `quality`; helper creates a unique per-file database from an admin connection or ephemeral Docker locally. Added `tsconfig.test.json` so backend tests are strict-typechecked.
 - **Evidence:** `pnpm --filter @mirro/backend typecheck`, local `pnpm test` 129 Vitest green; CI workflow still matches `tests/scaffold/ci.test.mjs`.
 - **Follow-up:** Keep backend test count in `quality`; if startup time grows, split into a dedicated job with migration service.
+
+### 2026-12-24 — T1.2: Realtime production first slices need separate seams and Docker-backed tests
+- **Area:** `services/backend/src/realtime/**`, T1.2
+- **Symptom / problem:** Implementing the full realtime vertical slice at once obscured failures and mixed transport behavior with persistence and auth. A provider retry quirk in a Node-only test also prevented a live-provider assertion from isolating server behavior.
+- **Root cause:** Hocuspocus browser-provider socket retry behavior is not the same seam as Fastify upgrade attachment or database auth resolution.
+- **Fix / solution:** Split T1.2 into three vertical slices: wire-envelope parsing, BigInt-safe PostgreSQL persist queue, and Fastify/Hocuspocus attachment with token resolution. Keep live provider/editor/viewer sync evidence in the S1/S4 spikes and add it to production tests with the stable Hocuspocus browser-provider setup later in T1.7.
+- **Evidence:** 137/137 workspace tests pass; envelope (4), persist (2), and realtime auth/attachment (2) tests pass with Docker/PostgreSQL where required; `pnpm lint`, `pnpm typecheck`, and `pnpm build` pass.
+- **Follow-up:** Do not mark T1.2 complete until shadow validation, explicit close codes, commit-before-ack, and real provider/editor/viewer sync tests are implemented.
