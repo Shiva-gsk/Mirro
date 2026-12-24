@@ -37,3 +37,8 @@ export {
   type RepairBoardOptions,
   type RepairBoardResult,
 } from "./repair.js";
+export {
+  BOARD_TEMPLATES,
+  objectsToSvg,
+  type BoardTemplateSpec,
+} from "./export.js";
