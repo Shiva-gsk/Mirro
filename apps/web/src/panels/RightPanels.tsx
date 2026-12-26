@@ -69,27 +69,33 @@ export function CommentsPanel(props: { boardId: string; readOnly: boolean; selec
   };
 
   return (
-    <div>
-      <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 12 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         <textarea
+          className="mirro-textarea"
           rows={2}
-          placeholder={props.selectedIds[0] ? "Comment on selected object..." : "Add board comment..."}
+          placeholder={props.selectedIds[0] ? "Comment on selected item..." : "Add a comment..."}
           value={body}
           onChange={(e) => setBody(e.target.value)}
-          style={{ padding: 6 }}
         />
-        <button type="submit">Post Comment</button>
+        <button type="submit" className="mirro-btn mirro-btn-primary">
+          Post comment
+        </button>
       </form>
-      {error && <div style={{ color: "#dc2626", fontSize: 12 }}>{error}</div>}
+      {error && <div style={{ color: "#d93025", fontSize: 12 }}>{error}</div>}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {comments.length === 0 && (
+          <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>No comments yet.</div>
+        )}
         {comments.map((c) => (
-          <div key={c.id} style={{ padding: 8, border: "1px solid #e2e8f0", borderRadius: 4, opacity: c.resolved_at ? 0.6 : 1 }}>
+          <div key={c.id} className="mirro-card" style={{ opacity: c.resolved_at ? 0.6 : 1 }}>
             <div style={{ fontSize: 12, fontWeight: 600 }}>{c.author_name ?? "User"}</div>
-            <div style={{ fontSize: 13, margin: "4px 0" }}>{c.body}</div>
+            <div style={{ fontSize: 13, margin: "4px 0 8px", lineHeight: 1.4 }}>{c.body}</div>
             {!props.readOnly && (
               <button
                 type="button"
-                style={{ fontSize: 11 }}
+                className="mirro-btn"
+                style={{ height: 26, fontSize: 11, padding: "0 8px" }}
                 onClick={() => {
                   const action = c.resolved_at ? "reopen" : "resolve";
                   void apiFetch(`/api/boards/${props.boardId}/comments/${c.id}/${action}`, { method: "POST" }).then(load);
@@ -130,28 +136,36 @@ export function VersionsPanel(props: { boardId: string; readOnly: boolean }) {
   };
 
   return (
-    <div>
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {!props.readOnly && (
-        <form onSubmit={saveVersion} style={{ display: "flex", gap: 6, marginBottom: 12 }}>
+        <form onSubmit={saveVersion} style={{ display: "flex", gap: 6 }}>
           <input
+            className="mirro-input"
             type="text"
-            placeholder="Version label"
+            placeholder="Version name..."
             value={label}
             onChange={(e) => setLabel(e.target.value)}
-            style={{ flex: 1, padding: 6 }}
           />
-          <button type="submit">Save</button>
+          <button type="submit" className="mirro-btn mirro-btn-primary">
+            Save
+          </button>
         </form>
       )}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {versions.length === 0 && (
+          <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>No saved versions yet.</div>
+        )}
         {versions.map((v) => (
-          <div key={v.id} style={{ padding: 8, border: "1px solid #e2e8f0", borderRadius: 4 }}>
+          <div key={v.id} className="mirro-card">
             <div style={{ fontSize: 13, fontWeight: 600 }}>{v.label ?? v.kind}</div>
-            <div style={{ fontSize: 11, color: "#64748b" }}>{v.kind} · {new Date(v.created_at).toLocaleString()}</div>
+            <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2 }}>
+              {v.kind} · {new Date(v.created_at).toLocaleString()}
+            </div>
             {!props.readOnly && (
               <button
                 type="button"
-                style={{ fontSize: 11, marginTop: 4 }}
+                className="mirro-btn"
+                style={{ height: 26, fontSize: 11, padding: "0 8px", marginTop: 8 }}
                 onClick={() => {
                   void apiFetch(`/api/boards/${props.boardId}/versions/${v.id}/restore`, {
                     method: "POST",
@@ -209,7 +223,7 @@ export function AiPanel(props: {
           });
           setJob((prev) => (prev ? { ...prev, apply_state: "applied" } : prev));
         } catch {
-          // Fallback sweeper will handle it if claim failed
+          // Fallback sweeper handles unclaimed jobs
         }
         return;
       }
@@ -234,52 +248,56 @@ export function AiPanel(props: {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      <p style={{ fontSize: 11, color: "#64748b", margin: 0 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <p style={{ fontSize: 12, color: "var(--text-secondary)", margin: 0, lineHeight: 1.4 }}>
         Board text is sent to the configured AI model provider.
       </p>
       <button
         type="button"
+        className="mirro-btn"
         data-testid="ai-cluster"
         disabled={props.readOnly || props.selectedIds.length < 2}
         onClick={() => void runJob("cluster", { object_ids: props.selectedIds })}
       >
-        Cluster Selected ({props.selectedIds.length})
+        Cluster selected ({props.selectedIds.length})
       </button>
-      <div style={{ display: "flex", gap: 4 }}>
+      <div style={{ display: "flex", gap: 6 }}>
         <input
+          className="mirro-input"
           type="text"
-          placeholder="Diagram prompt..."
+          placeholder="Generate diagram from prompt..."
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          style={{ flex: 1, padding: 6 }}
         />
         <button
           type="button"
+          className="mirro-btn mirro-btn-primary"
           data-testid="ai-diagram"
           disabled={props.readOnly || !prompt.trim()}
           onClick={() => void runJob("diagram", { prompt: prompt.trim() })}
         >
-          Diagram
+          Go
         </button>
       </div>
       <button
         type="button"
+        className="mirro-btn"
         data-testid="ai-summary"
         disabled={props.readOnly}
         onClick={() => void runJob("summary", { scope: "board" })}
       >
-        Summarize Board
+        Summarize board
       </button>
       {job && (
-        <div data-testid="ai-progress" style={{ padding: 8, background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 4, fontSize: 12 }}>
-          <div>Status: {job.status} ({job.progress}%)</div>
-          <div>Apply: {job.apply_state}</div>
-          {job.error && <div style={{ color: "#dc2626" }}>{job.error.message}</div>}
+        <div data-testid="ai-progress" className="mirro-card" style={{ fontSize: 12 }}>
+          <div style={{ fontWeight: 600 }}>Status: {job.status} ({job.progress}%)</div>
+          <div style={{ color: "var(--text-secondary)", marginTop: 2 }}>Apply: {job.apply_state}</div>
+          {job.error && <div style={{ color: "#d93025", marginTop: 4 }}>{job.error.message}</div>}
           {job.apply_state === "applied" && (
             <button
               type="button"
-              style={{ marginTop: 6 }}
+              className="mirro-btn"
+              style={{ height: 26, fontSize: 11, marginTop: 8 }}
               onClick={() => void apiFetch(`/api/ai/jobs/${job.job_id}/revert`, { method: "POST" })}
             >
               Undo AI result
@@ -287,7 +305,7 @@ export function AiPanel(props: {
           )}
         </div>
       )}
-      {error && <div style={{ color: "#dc2626", fontSize: 12 }}>{error}</div>}
+      {error && <div style={{ color: "#d93025", fontSize: 12 }}>{error}</div>}
     </div>
   );
 }

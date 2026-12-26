@@ -48,12 +48,12 @@ function generateId(): string {
 }
 
 const DEFAULT_FILLS: Record<BoardObjectType, string> = {
-  sticky: "#fef08a",
-  rect: "#dbeafe",
-  ellipse: "#dcfce7",
+  sticky: "#fff475",
+  rect: "#e8f0fe",
+  ellipse: "#e6f4ea",
   text: "transparent",
-  frame: "rgba(241, 245, 249, 0.6)",
-  connector: "#334155",
+  frame: "rgba(255, 255, 255, 0.85)",
+  connector: "#3c4043",
 };
 
 export function KonvaBoard(props: KonvaBoardProps) {
@@ -62,6 +62,7 @@ export function KonvaBoard(props: KonvaBoardProps) {
   const stageRef = useRef<Konva.Stage | null>(null);
   const objectsLayerRef = useRef<Konva.Layer | null>(null);
   const overlayLayerRef = useRef<Konva.Layer | null>(null);
+  const renderFnRef = useRef<(() => void) | null>(null);
   const clipboardRef = useRef<BoardObject[]>([]);
   const lastCursorSentRef = useRef<number>(0);
 
@@ -165,12 +166,14 @@ export function KonvaBoard(props: KonvaBoardProps) {
         const stroke =
           obj.style?.stroke ??
           (currentSelection.has(obj.id)
-            ? "#2563eb"
+            ? "#1a73e8"
             : obj.type === "frame"
-              ? "#94a3b8"
+              ? "#dadce0"
               : obj.type === "text"
                 ? "transparent"
-                : "#475569");
+                : obj.type === "sticky"
+                  ? "rgba(0,0,0,0.06)"
+                  : "#9aa0a6");
 
         if (obj.type === "ellipse") {
           group.add(
@@ -181,7 +184,7 @@ export function KonvaBoard(props: KonvaBoardProps) {
               radiusY: obj.h / 2,
               fill,
               stroke,
-              strokeWidth: currentSelection.has(obj.id) ? 2.5 : (obj.style?.strokeWidth ?? 1.5),
+              strokeWidth: currentSelection.has(obj.id) ? 2 : (obj.style?.strokeWidth ?? 1.5),
             }),
           );
         } else {
@@ -191,8 +194,16 @@ export function KonvaBoard(props: KonvaBoardProps) {
               height: obj.h,
               fill,
               stroke,
-              strokeWidth: currentSelection.has(obj.id) ? 2.5 : (obj.style?.strokeWidth ?? 1.5),
-              cornerRadius: obj.type === "sticky" ? 6 : obj.type === "frame" ? 8 : 4,
+              strokeWidth: currentSelection.has(obj.id) ? 2 : (obj.style?.strokeWidth ?? 1),
+              cornerRadius: obj.type === "sticky" ? 8 : obj.type === "frame" ? 12 : 8,
+              ...(obj.type === "sticky"
+                ? {
+                    shadowColor: "rgba(60, 64, 67, 0.22)",
+                    shadowBlur: 10,
+                    shadowOffsetX: 0,
+                    shadowOffsetY: 3,
+                  }
+                : {}),
               ...(obj.type === "frame" ? { dash: [6, 4] } : {}),
             }),
           );
@@ -294,11 +305,12 @@ export function KonvaBoard(props: KonvaBoardProps) {
           currentSelection.has(obj.id)
         ) {
           const handle = new Konva.Rect({
-            x: obj.x + obj.w - 6,
-            y: obj.y + obj.h - 6,
-            width: 12,
-            height: 12,
-            fill: "#2563eb",
+            x: obj.x + obj.w - 5,
+            y: obj.y + obj.h - 5,
+            width: 10,
+            height: 10,
+            cornerRadius: 3,
+            fill: "#1a73e8",
             stroke: "#ffffff",
             strokeWidth: 1.5,
             draggable: true,
@@ -447,10 +459,12 @@ export function KonvaBoard(props: KonvaBoardProps) {
       stage.batchDraw();
     });
 
+    renderFnRef.current = renderAll;
     const unsub = client.subscribe(renderAll);
     renderAll();
 
     return () => {
+      renderFnRef.current = null;
       unsub();
       resizeObserver.disconnect();
       stage.destroy();
@@ -463,13 +477,8 @@ export function KonvaBoard(props: KonvaBoardProps) {
     }
   }, [tool]);
 
-  // Re-render when selection changes
   useEffect(() => {
-    // Triggered by subscribing or calling client.getObjects; force redraw via awareness/selection
-    const stage = stageRef.current;
-    if (stage) {
-      // Dispatch a synthetic no-op or re-run render by notifying? Better: keep a ref or let parent re-render.
-    }
+    renderFnRef.current?.();
   }, [selectedIds]);
 
   // Keyboard shortcuts
@@ -534,7 +543,7 @@ export function KonvaBoard(props: KonvaBoardProps) {
   }, [client, editingObject, onSelectionChange, readOnly, selectedIds]);
 
   return (
-    <div style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden", background: "#f8fafc" }}>
+    <div style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden", background: "transparent" }}>
       <div ref={containerRef} style={{ width: "100%", height: "100%" }} />
       {editingObject && (
         <textarea
@@ -559,12 +568,14 @@ export function KonvaBoard(props: KonvaBoardProps) {
             top: `${editingObject.screenY}px`,
             width: `${editingObject.width}px`,
             height: `${editingObject.height}px`,
-            padding: "8px",
-            border: "2px solid #2563eb",
-            borderRadius: "4px",
+            padding: "10px",
+            border: "2px solid #1a73e8",
+            borderRadius: "8px",
             background: "#ffffff",
-            font: "14px sans-serif",
+            boxShadow: "0 4px 12px rgba(60, 64, 67, 0.2)",
+            font: "14px Inter, sans-serif",
             resize: "none",
+            outline: "none",
             zIndex: 20,
           }}
         />
