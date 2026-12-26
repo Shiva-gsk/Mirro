@@ -24,44 +24,71 @@ export interface OpenRouterConfig {
   maxTokens: number;
 }
 
-function extractJson(text: string): unknown {
+export function extractJson(text: string): unknown {
   const trimmed = text.trim();
-  const fenced = /^```(?:json)?\s*([\s\S]*?)```$/i.exec(trimmed);
-  const raw = fenced?.[1] ?? trimmed;
-  return JSON.parse(raw);
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+  const candidate = (fenced?.[1] ?? trimmed).trim();
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const start = candidate.indexOf("{");
+    const end = candidate.lastIndexOf("}");
+    if (start !== -1 && end > start) {
+      return JSON.parse(candidate.slice(start, end + 1));
+    }
+    throw new Error("Could not parse JSON from AI response");
+  }
 }
 
 export function createOpenRouterProvider(config: OpenRouterConfig): AiProvider {
-  const models = [config.model, ...config.fallbackModels];
+  const models = Array.from(new Set([config.model, ...config.fallbackModels]));
 
-  async function callModel(
+  async function requestCompletion(
+    model: string,
     systemPrompt: string,
     userPrompt: string,
+    useJsonFormat: boolean,
     signal?: AbortSignal,
-  ): Promise<unknown> {
+  ): Promise<Response> {
+    return fetch(`${config.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://mirro.app",
+        "X-Title": "Mirro Whiteboard",
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: config.maxTokens,
+        temperature: 0.2,
+        ...(useJsonFormat ? { response_format: { type: "json_object" } } : {}),
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt },
+        ],
+      }),
+      ...(signal ? { signal } : {}),
+    });
+  }
+
+  async function callModel<T>(
+    systemPrompt: string,
+    userPrompt: string,
+    schema: z.ZodType<T>,
+    signal?: AbortSignal,
+  ): Promise<T> {
     let lastError: unknown;
     for (const model of models) {
       try {
-        const res = await fetch(`${config.baseUrl.replace(/\/$/, "")}/chat/completions`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${config.apiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            model,
-            max_tokens: config.maxTokens,
-            temperature: 0.2,
-            response_format: { type: "json_object" },
-            messages: [
-              { role: "system", content: systemPrompt },
-              { role: "user", content: userPrompt },
-            ],
-          }),
-          ...(signal ? { signal } : {}),
-        });
+        let res = await requestCompletion(model, systemPrompt, userPrompt, true, signal);
+        if (res.status === 400) {
+          // Some OpenRouter free models reject response_format; retry without it
+          res = await requestCompletion(model, systemPrompt, userPrompt, false, signal);
+        }
         if (!res.ok) {
-          throw new Error(`AI provider HTTP ${res.status}`);
+          const errText = await res.text().catch(() => "");
+          throw new Error(`AI provider HTTP ${res.status}${errText ? `: ${errText.slice(0, 120)}` : ""}`);
         }
         const data = (await res.json()) as {
           choices?: Array<{ message?: { content?: string } }>;
@@ -70,7 +97,8 @@ export function createOpenRouterProvider(config: OpenRouterConfig): AiProvider {
         if (!content) {
           throw new Error("Empty AI provider response");
         }
-        return extractJson(content);
+        const parsedJson = extractJson(content);
+        return schema.parse(parsedJson);
       } catch (error) {
         lastError = error;
         if (signal?.aborted) {
@@ -84,31 +112,31 @@ export function createOpenRouterProvider(config: OpenRouterConfig): AiProvider {
   return {
     async cluster(objects, signal) {
       const simplified = objects.map((o) => ({ id: o.id, type: o.type, text: o.text }));
-      const json = await callModel(
-        'Group the board objects into 1-6 thematic clusters. Return JSON: {"clusters":[{"label":"...","note_ids":["..."]}]}',
+      return callModel(
+        'Group the board objects into 1-6 thematic clusters. Return ONLY valid JSON matching: {"clusters":[{"label":"string","note_ids":["id1","id2"]}]}. Every input id should appear in at most one cluster.',
         JSON.stringify(simplified),
+        clusterOutputSchema,
         signal,
       );
-      return clusterOutputSchema.parse(json);
     },
     async diagram(prompt, signal) {
-      const json = await callModel(
-        'Generate a clean flowchart/diagram. Return JSON: {"title":"...","nodes":[{"key":"n1","kind":"service","label":"..."}],"edges":[{"from":"n1","to":"n2","label":"..."}]}',
+      return callModel(
+        'Generate a clean flowchart/diagram with 2-12 nodes. Return ONLY valid JSON matching: {"title":"string","nodes":[{"key":"n1","kind":"client|service|database|queue|cache|external|generic","label":"string"}],"edges":[{"from":"n1","to":"n2","label":"string"}]}. No self-edges.',
         prompt,
+        diagramOutputSchema,
         signal,
       );
-      return diagramOutputSchema.parse(json);
     },
     async summary(objects, signal) {
       const simplified = objects
         .map((o) => ({ type: o.type, text: o.text }))
         .filter((o) => o.text.trim().length > 0);
-      const json = await callModel(
-        'Summarize the board content. Return JSON: {"summary":"...","themes":["..."],"action_items":[{"text":"..."}]}',
+      return callModel(
+        'Summarize the board content. Return ONLY valid JSON matching: {"summary":"string","themes":["string"],"action_items":[{"text":"string"}]}.',
         JSON.stringify(simplified),
+        summaryOutputSchema,
         signal,
       );
-      return summaryOutputSchema.parse(json);
     },
   };
 }

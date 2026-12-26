@@ -33,16 +33,15 @@ export async function startBackend(config: BackendConfig = loadConfig()) {
       max: config.workerConcurrency + 2,
       connectionTimeoutMillis: 5_000,
     });
-    const provider =
-      config.aiApiKey && config.aiModel
-        ? createOpenRouterProvider({
-            baseUrl: config.aiBaseUrl,
-            apiKey: config.aiApiKey,
-            model: config.aiModel,
-            fallbackModels: config.aiFallbackModels,
-            maxTokens: config.aiMaxTokens,
-          })
-        : createFakeAiProvider();
+    const provider = config.aiApiKey
+      ? createOpenRouterProvider({
+          baseUrl: config.aiBaseUrl,
+          apiKey: config.aiApiKey,
+          model: config.aiModel ?? "openrouter/free",
+          fallbackModels: config.aiFallbackModels,
+          maxTokens: config.aiMaxTokens,
+        })
+      : createFakeAiProvider();
 
     let workerBusy = false;
     workerTimer = setInterval(() => {

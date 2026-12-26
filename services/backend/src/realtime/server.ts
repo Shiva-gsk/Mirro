@@ -7,8 +7,7 @@ import {
   type DirectConnection,
 } from "@hocuspocus/server";
 import type { Pool } from "pg";
-import type WebSocket from "ws";
-import { WebSocketServer } from "ws";
+import { WebSocketServer, type RawData } from "ws";
 import * as Y from "yjs";
 import type { BackendConfig } from "../config.js";
 import { extractSyncPayload, MessageType, parseEnvelope, SyncType } from "./envelope.js";
@@ -67,6 +66,16 @@ function boardIdFromDocumentName(documentName: string): string | undefined {
 
 function hashToken(token: string): Buffer {
   return Buffer.from(createHash("sha256").update(token).digest());
+}
+
+function rawDataToUint8Array(data: RawData): Uint8Array {
+  if (Array.isArray(data)) {
+    return new Uint8Array(Buffer.concat(data));
+  }
+  if (data instanceof ArrayBuffer) {
+    return new Uint8Array(data);
+  }
+  return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
 }
 
 export function isRealtimeRoleReadOnly(
@@ -135,6 +144,9 @@ export function createRealtime(options: CreateRealtimeOptions): RealtimeServer {
   const queues = new Map<string, BoardPersistQueue>();
   const shadows = new Map<string, Y.Doc>();
   const acceptedCounts = new WeakMap<Connection<RealtimeContext>, number>();
+  const pendingAcceptedSequences = new WeakMap<Connection<RealtimeContext>, number>();
+  const completedSequences = new WeakMap<Connection<RealtimeContext>, Set<number>>();
+  const acknowledgedSequences = new WeakMap<Connection<RealtimeContext>, number>();
   const pendingAcks = new Map<
     string,
     Array<{ connection: Connection<RealtimeContext>; sequence: number }>
@@ -176,6 +188,29 @@ export function createRealtime(options: CreateRealtimeOptions): RealtimeServer {
     const recent = (rejectionStrikes.get(userId) ?? []).filter((ts) => now - ts < 60_000);
     rejectionStrikes.set(userId, recent);
     return recent.length >= 3;
+  }
+
+  function markSequenceComplete(
+    connection: Connection<RealtimeContext>,
+    sequence: number,
+  ): void {
+    let completed = completedSequences.get(connection);
+    if (!completed) {
+      completed = new Set<number>();
+      completedSequences.set(connection, completed);
+    }
+    completed.add(sequence);
+
+    const previous = acknowledgedSequences.get(connection) ?? 0;
+    let acknowledged = previous;
+    while (completed.has(acknowledged + 1)) {
+      completed.delete(acknowledged + 1);
+      acknowledged += 1;
+    }
+    if (acknowledged > previous) {
+      acknowledgedSequences.set(connection, acknowledged);
+      connection.sendStateless(JSON.stringify({ type: "saved", n: acknowledged }));
+    }
   }
 
   const hocuspocus = new Hocuspocus<RealtimeContext>({
@@ -281,7 +316,19 @@ export function createRealtime(options: CreateRealtimeOptions): RealtimeServer {
           }
           rejectConnection(connection, stage2.code, stage2.reason);
         }
+
+        const next = (acceptedCounts.get(connection) ?? 0) + 1;
+        acceptedCounts.set(connection, next);
+        pendingAcceptedSequences.set(connection, next);
       }
+    },
+    afterHandleMessage: async ({ connection }) => {
+      const pending = pendingAcceptedSequences.get(connection);
+      if (pending === undefined) {
+        return;
+      }
+      pendingAcceptedSequences.delete(connection);
+      markSequenceComplete(connection, pending);
     },
     onChange: async ({ document, documentName, update, connection, transactionOrigin }) => {
       const boardId = boardIdFromDocumentName(documentName);
@@ -312,11 +359,16 @@ export function createRealtime(options: CreateRealtimeOptions): RealtimeServer {
       const updateId = createHash("sha256").update(update).digest("hex");
 
       if (connection) {
-        const next = (acceptedCounts.get(connection) ?? 0) + 1;
-        acceptedCounts.set(connection, next);
+        let sequence = pendingAcceptedSequences.get(connection);
+        if (sequence === undefined) {
+          sequence = (acceptedCounts.get(connection) ?? 0) + 1;
+          acceptedCounts.set(connection, sequence);
+        } else {
+          pendingAcceptedSequences.delete(connection);
+        }
         pendingAcks.set(updateId, [
           ...(pendingAcks.get(updateId) ?? []),
-          { connection, sequence: next },
+          { connection, sequence },
         ]);
       }
 
@@ -347,17 +399,22 @@ export function createRealtime(options: CreateRealtimeOptions): RealtimeServer {
   });
 
   function sendCommittedAcks(result: CommitResult): void {
+    const durableUpdateIds = new Set<string>();
     for (const committed of result.committed) {
-      const waiters = pendingAcks.get(committed.updateId);
+      durableUpdateIds.add(committed.updateId);
+    }
+    for (const duplicate of result.duplicates) {
+      durableUpdateIds.add(duplicate);
+    }
+    for (const updateId of durableUpdateIds) {
+      const waiters = pendingAcks.get(updateId);
       if (!waiters) {
         continue;
       }
       for (const waiter of waiters) {
-        waiter.connection.sendStateless(
-          JSON.stringify({ type: "saved", n: waiter.sequence }),
-        );
+        markSequenceComplete(waiter.connection, waiter.sequence);
       }
-      pendingAcks.delete(committed.updateId);
+      pendingAcks.delete(updateId);
     }
   }
 
@@ -375,7 +432,19 @@ export function createRealtime(options: CreateRealtimeOptions): RealtimeServer {
       return;
     }
     websocketServer.handleUpgrade(request, socket, head, (webSocket) => {
-      hocuspocus.handleConnection(webSocket as unknown as WebSocket, request as unknown as Request);
+      const clientConnection = hocuspocus.handleConnection(
+        webSocket as unknown as Parameters<typeof hocuspocus.handleConnection>[0],
+        request as unknown as Request,
+      );
+      webSocket.on("message", (data: RawData) => {
+        clientConnection.handleMessage(rawDataToUint8Array(data));
+      });
+      webSocket.on("close", (code: number, reason: Buffer) => {
+        clientConnection.handleClose({ code, reason: reason.toString() });
+      });
+      webSocket.on("pong", () => {
+        clientConnection.touch();
+      });
       websocketServer.emit("connection", webSocket, request);
     });
   }

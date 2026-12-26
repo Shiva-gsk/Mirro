@@ -225,7 +225,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
 
   app.get("/api/config", async () => ({
     eval_mode: config.evalMode,
-    ai_enabled: Boolean(config.aiApiKey && config.aiModel),
+    ai_enabled: Boolean(config.aiApiKey),
   }));
 
   const gateway = createMutationGateway({

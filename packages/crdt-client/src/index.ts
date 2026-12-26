@@ -181,6 +181,7 @@ export function createBoardClient(options: BoardClientOptions): BoardClient {
   let sentN = 0;
   let ackedN = 0;
   let synced = false;
+  let readonly = false;
   let status: "connecting" | "connected" | "disconnected" = "connecting";
   let destroyed = false;
 
@@ -194,7 +195,7 @@ export function createBoardClient(options: BoardClientOptions): BoardClient {
     if (status !== "connected") {
       return "Offline";
     }
-    if (synced && ackedN >= sentN) {
+    if (synced && (readonly || ackedN >= sentN)) {
       return "Saved";
     }
     return "Saving";
@@ -242,6 +243,7 @@ export function createBoardClient(options: BoardClientOptions): BoardClient {
     sentN = 0;
     ackedN = 0;
     synced = false;
+    readonly = false;
     status = "connecting";
 
     if ("indexedDB" in globalThis && (globalThis as { indexedDB?: unknown }).indexedDB !== undefined) {
@@ -268,9 +270,17 @@ export function createBoardClient(options: BoardClientOptions): BoardClient {
         status = nextStatus;
         if (nextStatus === "disconnected") {
           synced = false;
+          readonly = false;
           sentN = 0;
           ackedN = 0;
         }
+        notify();
+      },
+      onAuthenticated: ({ scope }) => {
+        if (myGen !== sessionGen) {
+          return;
+        }
+        readonly = scope === "readonly";
         notify();
       },
       onSynced: ({ state }) => {
@@ -347,7 +357,7 @@ export function createBoardClient(options: BoardClientOptions): BoardClient {
     getObjects: () => readBoardObjects(doc),
     getSaveStatus,
     getConnectionState,
-    getUnsyncedCount: () => Math.max(0, sentN - ackedN),
+    getUnsyncedCount: () => (readonly ? 0 : Math.max(0, sentN - ackedN)),
     getPeers: () => {
       const awareness = provider?.awareness;
       if (!awareness) {

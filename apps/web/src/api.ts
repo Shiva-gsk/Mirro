@@ -5,11 +5,8 @@ export function getApiBase(): string {
 }
 
 export function getWsUrl(): string {
-  if (typeof import.meta.env.VITE_WS_URL === "string" && import.meta.env.VITE_WS_URL.length > 0) {
-    return import.meta.env.VITE_WS_URL;
-  }
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${window.location.host}/realtime`;
+  const configured = import.meta.env.VITE_REALTIME_URL;
+  return typeof configured === "string" ? configured.trim() : "";
 }
 
 const SESSION_TOKEN_KEY = "mirro:token";

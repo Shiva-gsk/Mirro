@@ -1,9 +1,20 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "outputDirectory": "dist",
+  "services": {
+    "web": {
+      "root": ".",
+      "framework": "vite",
+      "installCommand": "pnpm install --frozen-lockfile",
+      "buildCommand": "pnpm --filter @mirro/board-schema build && pnpm --filter @mirro/contracts build && pnpm --filter @mirro/crdt-client build && pnpm --filter @mirro/web build",
+      "outputDirectory": "apps/web/dist",
+      "rewrites": [
+        { "source": "/((?!api/).*)", "destination": "/index.html" }
+      ]
+    }
+  },
   "rewrites": [
     { "source": "/api/:path*", "destination": "https://mirro.fly.dev/api/:path*" },
-    { "source": "/((?!api/).*)", "destination": "/index.html" }
+    { "source": "/((?!api/).*)", "destination": { "service": "web" } }
   ],
   "headers": [
     {

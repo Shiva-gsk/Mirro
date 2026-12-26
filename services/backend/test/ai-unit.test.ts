@@ -3,7 +3,7 @@ import * as Y from "yjs";
 import type { BoardObject } from "@mirro/board-schema";
 import { applyProposalToDoc, revertProposalInDoc } from "../src/ai/apply.js";
 import { buildClusterProposal, buildDiagramProposal, buildSummaryProposal } from "../src/ai/worker/layout.js";
-import { createFakeAiProvider } from "../src/ai/worker/provider.js";
+import { createFakeAiProvider, extractJson } from "../src/ai/worker/provider.js";
 
 function seedObjects(doc: Y.Doc, items: BoardObject[]) {
   const map = doc.getMap("objects");
@@ -66,5 +66,11 @@ describe("AI layout, apply, and revert", () => {
     const sumOut = await provider.summary([]);
     const sumProp = buildSummaryProposal(jobId, [], sumOut);
     expect(sumProp.creates).toHaveLength(2);
+  });
+
+  it("extracts JSON from markdown fences and prose-wrapped responses", () => {
+    expect(extractJson('```json\n{"a":1}\n```')).toEqual({ a: 1 });
+    expect(extractJson('Here is the JSON:\n{"clusters":[]}\nThanks!')).toEqual({ clusters: [] });
+    expect(() => extractJson("not json at all")).toThrow();
   });
 });

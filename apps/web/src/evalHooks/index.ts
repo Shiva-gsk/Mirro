@@ -1,4 +1,5 @@
 import type { BoardClient } from "@mirro/crdt-client";
+import { subscribeBoardMounted } from "../boardMount.js";
 
 const EVAL_BADGE_TEXT = "Evaluation mode";
 const BOARD_OBJECTS_TESTID = "board-objects";
@@ -25,6 +26,7 @@ let activeClient: BoardClient | null = null;
 let mirrorList: HTMLUListElement | null = null;
 let rafScheduled = false;
 let unsubscribeClient: (() => void) | null = null;
+let unsubscribeMount: (() => void) | null = null;
 
 function boardNotLoaded(): never {
   throw new Error("Board is not loaded; eval hooks are only available on a mounted board");
@@ -119,11 +121,11 @@ function installEvalSurface(): void {
 
   window[EVAL_GLOBAL_KEY] = createEvalHooks();
 
-  window.addEventListener("mirro:board-mounted", (event: Event) => {
-    const custom = event as CustomEvent<BoardClient | null>;
+  unsubscribeMount?.();
+  unsubscribeMount = subscribeBoardMounted((client) => {
     unsubscribeClient?.();
     unsubscribeClient = null;
-    activeClient = custom.detail;
+    activeClient = client;
     if (activeClient) {
       unsubscribeClient = activeClient.subscribe(scheduleMirrorRender);
     }

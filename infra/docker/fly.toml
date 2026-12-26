@@ -13,6 +13,7 @@ primary_region = "iad"
   PUBLIC_WEB_URL = "https://mirro-seven-dusky.vercel.app"
   BODY_LIMIT_BYTES = "262144"
   YJS_SYNC_STEP2_LIMIT_BYTES = "5242880"
+  AI_MODEL = "openrouter/free"
 
 [http_service]
   internal_port = 8080
