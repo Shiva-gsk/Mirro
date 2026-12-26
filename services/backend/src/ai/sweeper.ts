@@ -8,7 +8,7 @@ export async function sweepPendingAiJobs(
   gateway: MutationGateway,
 ): Promise<number> {
   const candidates = await pool.query(
-    `SELECT id, board_id, user_id, proposal
+    `SELECT id, board_id, requested_by, proposal
      FROM ai_jobs
      WHERE status = 'succeeded'
        AND (
@@ -24,7 +24,7 @@ export async function sweepPendingAiJobs(
   for (const job of candidates.rows as Array<{
     id: string;
     board_id: string;
-    user_id: string;
+    requested_by: string;
     proposal: unknown;
   }>) {
     const claimed = await pool.query(
@@ -41,7 +41,7 @@ export async function sweepPendingAiJobs(
 
     const roleRes = await pool.query(
       "SELECT role FROM board_members WHERE board_id = $1 AND user_id = $2",
-      [job.board_id, job.user_id],
+      [job.board_id, job.requested_by],
     );
     const role = roleRes.rowCount === 1 ? (roleRes.rows[0].role as string) : null;
     if (role !== "owner" && role !== "editor") {
@@ -63,7 +63,7 @@ export async function sweepPendingAiJobs(
     await gateway.applyDocTransaction({
       boardId: job.board_id,
       origin: "ai",
-      actorId: job.user_id,
+      actorId: job.requested_by,
       requestId: `ai-fallback:${job.id}`,
       mutate(doc) {
         outcome = applyProposalToDoc(doc, job.id, proposal, "server");

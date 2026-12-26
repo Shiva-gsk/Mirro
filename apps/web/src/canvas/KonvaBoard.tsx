@@ -20,6 +20,8 @@ export interface KonvaBoardProps {
   readOnly: boolean;
   selectedIds: string[];
   onSelectionChange: (ids: string[]) => void;
+  zoom?: number;
+  onZoomChange?: (zoom: number) => void;
 }
 
 interface AnchorPoint {
@@ -60,11 +62,12 @@ export function KonvaBoard(props: KonvaBoardProps) {
   const { client, tool, readOnly, selectedIds, onSelectionChange } = props;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<Konva.Stage | null>(null);
-  const objectsLayerRef = useRef<Konva.Layer | null>(null);
-  const overlayLayerRef = useRef<Konva.Layer | null>(null);
-  const renderFnRef = useRef<(() => void) | null>(null);
+  const renderObjectsRef = useRef<(() => void) | null>(null);
+  const renderOverlayRef = useRef<(() => void) | null>(null);
   const clipboardRef = useRef<BoardObject[]>([]);
   const lastCursorSentRef = useRef<number>(0);
+  const pendingConnectorSourceRef = useRef<string | null>(null);
+  const spacePanRef = useRef<boolean>(false);
 
   const [editingObject, setEditingObject] = useState<{
     id: string;
@@ -96,8 +99,6 @@ export function KonvaBoard(props: KonvaBoardProps) {
     stage.add(overlayLayer);
 
     stageRef.current = stage;
-    objectsLayerRef.current = objectsLayer;
-    overlayLayerRef.current = overlayLayer;
 
     const resizeObserver = new ResizeObserver(() => {
       if (!containerRef.current) {
@@ -105,18 +106,40 @@ export function KonvaBoard(props: KonvaBoardProps) {
       }
       stage.width(containerRef.current.clientWidth || 1000);
       stage.height(containerRef.current.clientHeight || 700);
+      renderObjectsRef.current?.();
+      renderOverlayRef.current?.();
     });
     resizeObserver.observe(container);
 
-    const renderAll = () => {
+    const isVisibleInViewport = (obj: BoardObject): boolean => {
+      const scale = stage.scaleX();
+      const viewLeft = -stage.x() / scale - 200;
+      const viewTop = -stage.y() / scale - 200;
+      const viewRight = viewLeft + stage.width() / scale + 400;
+      const viewBottom = viewTop + stage.height() / scale + 400;
+      if (obj.type === "connector") {
+        return true;
+      }
+      return !(
+        obj.x + obj.w < viewLeft ||
+        obj.x > viewRight ||
+        obj.y + obj.h < viewTop ||
+        obj.y > viewBottom
+      );
+    };
+
+    const renderObjects = () => {
       const objects = client.getObjects();
       const byId = new Map(objects.map((o) => [o.id, o]));
       const currentSelection = new Set(propsRef.current.selectedIds);
 
       objectsLayer.destroyChildren();
-      overlayLayer.destroyChildren();
 
       for (const obj of objects) {
+        if (!isVisibleInViewport(obj)) {
+          continue;
+        }
+
         if (obj.type === "connector") {
           const src = obj.sourceId ? byId.get(obj.sourceId) : undefined;
           const tgt = obj.targetId ? byId.get(obj.targetId) : undefined;
@@ -130,9 +153,9 @@ export function KonvaBoard(props: KonvaBoardProps) {
           const arrow = new Konva.Arrow({
             id: obj.id,
             points: [p1.x, p1.y, p2.x, p2.y],
-            stroke: obj.style?.stroke ?? "#334155",
-            fill: obj.style?.stroke ?? "#334155",
-            strokeWidth: obj.style?.strokeWidth ?? 2,
+            stroke: currentSelection.has(obj.id) ? "#1a73e8" : (obj.style?.stroke ?? "#3c4043"),
+            fill: currentSelection.has(obj.id) ? "#1a73e8" : (obj.style?.stroke ?? "#3c4043"),
+            strokeWidth: currentSelection.has(obj.id) ? 3 : (obj.style?.strokeWidth ?? 2),
             pointerLength: 10,
             pointerWidth: 8,
             hitStrokeWidth: 14,
@@ -212,16 +235,16 @@ export function KonvaBoard(props: KonvaBoardProps) {
         if (obj.text || obj.type === "sticky" || obj.type === "text" || obj.type === "frame") {
           group.add(
             new Konva.Text({
-              x: 8,
-              y: 8,
-              width: Math.max(20, obj.w - 16),
-              height: Math.max(20, obj.h - 16),
+              x: 10,
+              y: 10,
+              width: Math.max(20, obj.w - 20),
+              height: Math.max(20, obj.h - 20),
               text: obj.text,
               fontSize: obj.style?.fontSize ?? 14,
-              fontFamily: obj.style?.fontFamily ?? "sans-serif",
-              fill: "#0f172a",
-              align: obj.type === "frame" ? "left" : "left",
-              verticalAlign: obj.type === "frame" ? "top" : "top",
+              fontFamily: obj.style?.fontFamily ?? "Inter, sans-serif",
+              fill: "#202124",
+              align: "left",
+              verticalAlign: "top",
               listening: false,
             }),
           );
@@ -229,6 +252,34 @@ export function KonvaBoard(props: KonvaBoardProps) {
 
         group.on("click tap", (evt) => {
           evt.cancelBubble = true;
+          if (propsRef.current.tool === "connector" && !propsRef.current.readOnly) {
+            const firstId = pendingConnectorSourceRef.current;
+            if (!firstId) {
+              pendingConnectorSourceRef.current = obj.id;
+              propsRef.current.onSelectionChange([obj.id]);
+            } else if (firstId !== obj.id) {
+              const maxZ = client.getObjects().reduce((acc, o) => Math.max(acc, o.z), 0);
+              const connId = generateId();
+              client.createObject({
+                id: connId,
+                type: "connector",
+                x: obj.x,
+                y: obj.y,
+                w: 100,
+                h: 40,
+                z: maxZ + 1,
+                text: "",
+                sourceId: firstId,
+                targetId: obj.id,
+                sourceAnchor: "center",
+                targetAnchor: "center",
+              });
+              pendingConnectorSourceRef.current = null;
+              propsRef.current.onSelectionChange([connId]);
+              propsRef.current.onToolChange("select");
+            }
+            return;
+          }
           if (propsRef.current.tool !== "select") {
             return;
           }
@@ -297,13 +348,22 @@ export function KonvaBoard(props: KonvaBoardProps) {
         });
 
         objectsLayer.add(group);
+      }
 
-        // Resize handle for single selected object
-        if (
-          !propsRef.current.readOnly &&
-          currentSelection.size === 1 &&
-          currentSelection.has(obj.id)
-        ) {
+      objectsLayer.batchDraw();
+    };
+
+    const renderOverlay = () => {
+      const objects = client.getObjects();
+      const byId = new Map(objects.map((o) => [o.id, o]));
+      const currentSelection = new Set(propsRef.current.selectedIds);
+
+      overlayLayer.destroyChildren();
+
+      if (!propsRef.current.readOnly && currentSelection.size === 1) {
+        const selectedId = propsRef.current.selectedIds[0];
+        const obj = selectedId ? byId.get(selectedId) : undefined;
+        if (obj && obj.type !== "connector") {
           const handle = new Konva.Rect({
             x: obj.x + obj.w - 5,
             y: obj.y + obj.h - 5,
@@ -316,15 +376,14 @@ export function KonvaBoard(props: KonvaBoardProps) {
             draggable: true,
           });
           handle.on("dragend", () => {
-            const newW = Math.max(40, Math.round(handle.x() + 6 - obj.x));
-            const newH = Math.max(30, Math.round(handle.y() + 6 - obj.y));
+            const newW = Math.max(40, Math.round(handle.x() + 5 - obj.x));
+            const newH = Math.max(30, Math.round(handle.y() + 5 - obj.y));
             client.patchObject(obj.id, { w: newW, h: newH });
           });
           overlayLayer.add(handle);
         }
       }
 
-      // Remote peer cursors and selection outlines
       const peers: PeerPresence[] = client.getPeers();
       for (const peer of peers) {
         if (peer.selectedIds) {
@@ -371,7 +430,6 @@ export function KonvaBoard(props: KonvaBoardProps) {
         }
       }
 
-      objectsLayer.batchDraw();
       overlayLayer.batchDraw();
     };
 
@@ -379,6 +437,7 @@ export function KonvaBoard(props: KonvaBoardProps) {
       if (evt.target !== stage) {
         return;
       }
+      pendingConnectorSourceRef.current = null;
       const currentTool = propsRef.current.tool;
       if (currentTool === "select") {
         propsRef.current.onSelectionChange([]);
@@ -410,6 +469,13 @@ export function KonvaBoard(props: KonvaBoardProps) {
       });
       propsRef.current.onSelectionChange([newId]);
       propsRef.current.onToolChange("select");
+    });
+
+    stage.on("dragend", (evt) => {
+      if (evt.target === stage) {
+        renderObjects();
+        renderOverlay();
+      }
     });
 
     stage.on("mousemove", () => {
@@ -450,21 +516,37 @@ export function KonvaBoard(props: KonvaBoardProps) {
           x: pointer.x - mousePointTo.x * nextScale,
           y: pointer.y - mousePointTo.y * nextScale,
         });
+        propsRef.current.onZoomChange?.(nextScale);
       } else {
         stage.position({
           x: stage.x() - evt.evt.deltaX,
           y: stage.y() - evt.evt.deltaY,
         });
       }
-      stage.batchDraw();
+      renderObjects();
+      renderOverlay();
     });
 
-    renderFnRef.current = renderAll;
-    const unsub = client.subscribe(renderAll);
-    renderAll();
+    renderObjectsRef.current = renderObjects;
+    renderOverlayRef.current = renderOverlay;
+
+    const onDocUpdate = () => {
+      renderObjects();
+      renderOverlay();
+    };
+    const doc = client.getDoc();
+    doc.on("update", onDocUpdate);
+    const unsub = client.subscribe(() => {
+      renderOverlay();
+    });
+
+    renderObjects();
+    renderOverlay();
 
     return () => {
-      renderFnRef.current = null;
+      renderObjectsRef.current = null;
+      renderOverlayRef.current = null;
+      doc.off("update", onDocUpdate);
       unsub();
       resizeObserver.disconnect();
       stage.destroy();
@@ -473,15 +555,26 @@ export function KonvaBoard(props: KonvaBoardProps) {
 
   useEffect(() => {
     if (stageRef.current) {
-      stageRef.current.draggable(tool === "hand");
+      stageRef.current.draggable(tool === "hand" || spacePanRef.current);
     }
   }, [tool]);
 
   useEffect(() => {
-    renderFnRef.current?.();
+    if (props.zoom !== undefined && stageRef.current) {
+      const stage = stageRef.current;
+      if (Math.abs(stage.scaleX() - props.zoom) > 0.001) {
+        stage.scale({ x: props.zoom, y: props.zoom });
+        renderObjectsRef.current?.();
+        renderOverlayRef.current?.();
+      }
+    }
+  }, [props.zoom]);
+
+  useEffect(() => {
+    renderObjectsRef.current?.();
+    renderOverlayRef.current?.();
   }, [selectedIds]);
 
-  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (evt: KeyboardEvent) => {
       if (editingObject) {
@@ -489,6 +582,13 @@ export function KonvaBoard(props: KonvaBoardProps) {
       }
       const target = evt.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+        return;
+      }
+      if (evt.code === "Space" && !spacePanRef.current) {
+        spacePanRef.current = true;
+        if (stageRef.current) {
+          stageRef.current.draggable(true);
+        }
         return;
       }
       const isMod = evt.ctrlKey || evt.metaKey;
@@ -505,8 +605,17 @@ export function KonvaBoard(props: KonvaBoardProps) {
       }
       if ((evt.key === "Delete" || evt.key === "Backspace") && !readOnly && selectedIds.length > 0) {
         evt.preventDefault();
+        const allObjects = client.getObjects();
         client.getDoc().transact(() => {
           for (const id of selectedIds) {
+            const targetObj = allObjects.find((o) => o.id === id);
+            if (targetObj?.type === "frame") {
+              for (const child of allObjects) {
+                if (child.parentId === id) {
+                  client.patchObject(child.id, { parentId: undefined });
+                }
+              }
+            }
             client.deleteObject(id);
           }
         }, client.localOrigin);
@@ -538,8 +647,20 @@ export function KonvaBoard(props: KonvaBoardProps) {
         onSelectionChange(createdIds);
       }
     };
+    const onKeyUp = (evt: KeyboardEvent) => {
+      if (evt.code === "Space" && spacePanRef.current) {
+        spacePanRef.current = false;
+        if (stageRef.current) {
+          stageRef.current.draggable(propsRef.current.tool === "hand");
+        }
+      }
+    };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
   }, [client, editingObject, onSelectionChange, readOnly, selectedIds]);
 
   return (

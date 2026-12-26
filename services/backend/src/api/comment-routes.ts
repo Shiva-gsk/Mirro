@@ -101,10 +101,10 @@ export function registerCommentRoutes(
 
       for (const targetUserId of uniqueMentions) {
         await client.query(
-          `INSERT INTO notifications (user_id, board_id, comment_id, kind)
-           VALUES ($1, $2, $3, 'mention')
-           ON CONFLICT (user_id, comment_id, kind) DO NOTHING`,
-          [targetUserId, boardId, comment.id],
+          `INSERT INTO notifications (user_id, type, resource_type, resource_id, payload)
+           VALUES ($1, 'mention', 'comment', $2, $3::jsonb)
+           ON CONFLICT (user_id, type, resource_type, resource_id) DO NOTHING`,
+          [targetUserId, comment.id, JSON.stringify({ board_id: boardId })],
         );
       }
 

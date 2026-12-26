@@ -1,8 +1,9 @@
-import { randomBytes } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import {
   aiProposalSchema,
+  assistRequestSchema,
   clusterRequestSchema,
   diagramRequestSchema,
   summaryRequestSchema,
@@ -36,7 +37,7 @@ export function registerAiRoutes(
   async function enqueueAiJob(
     request: FastifyRequest,
     reply: FastifyReply,
-    kind: "cluster" | "diagram" | "summary",
+    kind: "cluster" | "diagram" | "summary" | "critique",
     input: unknown,
   ) {
     const boardId = parseUuid((request.params as { boardId?: unknown }).boardId, "board ID");
@@ -57,7 +58,7 @@ export function registerAiRoutes(
       const existing = await pool.query(
         `SELECT id, status, progress
          FROM ai_jobs
-         WHERE board_id = $1 AND user_id = $2 AND idempotency_key = $3`,
+         WHERE board_id = $1 AND requested_by = $2 AND idempotency_key = $3`,
         [boardId, principal.user.id, idempotencyKey],
       );
       if (existing.rowCount === 1) {
@@ -71,7 +72,7 @@ export function registerAiRoutes(
     }
 
     const res = await pool.query(
-      `INSERT INTO ai_jobs (board_id, user_id, kind, input, idempotency_key)
+      `INSERT INTO ai_jobs (board_id, requested_by, kind, input, idempotency_key)
        VALUES ($1, $2, $3, $4::jsonb, $5)
        RETURNING id, status, progress`,
       [boardId, principal.user.id, kind, JSON.stringify(input), idempotencyKey],
@@ -108,6 +109,14 @@ export function registerAiRoutes(
     return enqueueAiJob(request, reply, "summary", parsed.data);
   });
 
+  app.post("/api/boards/:boardId/ai/assist", async (request, reply) => {
+    const parsed = assistRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      throw new HttpError(400, "BAD_REQUEST", "Invalid assist request");
+    }
+    return enqueueAiJob(request, reply, "critique", parsed.data);
+  });
+
   app.get("/api/ai/jobs/:jobId", async (request, reply) => {
     const jobId = parseUuid((request.params as { jobId?: unknown }).jobId, "job ID");
     const principal = await authenticateRequest(pool, request);
@@ -120,7 +129,7 @@ export function registerAiRoutes(
     await requireBoardRole(pool, principal, job.board_id);
 
     const includeProposal =
-      job.user_id === principal.user.id &&
+      job.requested_by === principal.user.id &&
       (job.apply_state === "pending" || job.apply_state === "claimed") &&
       job.proposal != null;
 
@@ -166,11 +175,11 @@ export function registerAiRoutes(
     }
     const job = jobRes.rows[0];
     await requireBoardRole(pool, principal, job.board_id, ["owner", "editor"]);
-    if (job.user_id !== principal.user.id) {
+    if (job.requested_by !== principal.user.id) {
       throw new HttpError(403, "FORBIDDEN", "Only the requester can claim this job");
     }
 
-    const claimToken = randomBytes(24).toString("base64url");
+    const claimToken = randomUUID();
     const updated = await pool.query(
       `UPDATE ai_jobs
        SET apply_state = 'claimed',
@@ -208,7 +217,7 @@ export function registerAiRoutes(
     }
     const job = jobRes.rows[0];
     await requireBoardRole(pool, principal, job.board_id, ["owner", "editor"]);
-    if (job.user_id !== principal.user.id) {
+    if (job.requested_by !== principal.user.id) {
       throw new HttpError(403, "FORBIDDEN", "Only the requester can mark this job applied");
     }
     if (job.apply_state === "applied" && job.applied_via === "server") {
@@ -244,7 +253,7 @@ export function registerAiRoutes(
     }
     const job = jobRes.rows[0];
     const role = await requireBoardRole(pool, principal, job.board_id, ["owner", "editor"]);
-    if (job.user_id !== principal.user.id && role !== "owner") {
+    if (job.requested_by !== principal.user.id && role !== "owner") {
       throw new HttpError(403, "FORBIDDEN", "Insufficient permissions to revert AI job");
     }
     if (job.apply_state === "reverted") {
@@ -272,7 +281,7 @@ export function registerAiRoutes(
       [jobId],
     );
     await pool.query(
-      `INSERT INTO audit_events (board_id, user_id, event_type, details)
+      `INSERT INTO audit_log (board_id, actor_id, action, payload)
        VALUES ($1, $2, 'ai_revert', $3::jsonb)`,
       [job.board_id, principal.user.id, JSON.stringify({ job_id: jobId })],
     );

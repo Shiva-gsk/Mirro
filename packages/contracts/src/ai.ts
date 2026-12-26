@@ -1,12 +1,15 @@
 import { z } from "zod";
 import {
   BOARD_LIMITS,
+  BOARD_OBJECT_TYPES,
+  anchorSchema,
   objectIdSchema,
   strictBoardObjectDraftSchema,
+  strictStyleSchema,
 } from "@mirro/board-schema";
 import { isoDateTimeSchema, uuidSchema } from "./common.js";
 
-export const aiJobKindSchema = z.enum(["cluster", "diagram", "summary"]);
+export const aiJobKindSchema = z.enum(["cluster", "diagram", "summary", "critique"]);
 export type AiJobKind = z.infer<typeof aiJobKindSchema>;
 
 export const aiJobStatusSchema = z.enum(["queued", "running", "succeeded", "failed", "cancelled"]);
@@ -50,6 +53,11 @@ export const diagramRequestSchema = z.strictObject({
 
 export const summaryRequestSchema = z.strictObject({
   scope: z.literal("board"),
+});
+
+export const assistRequestSchema = z.strictObject({
+  instruction: z.string().trim().min(1).max(2_000),
+  selected_ids: z.array(objectIdSchema).max(BOARD_LIMITS.maxBatch).optional(),
 });
 
 export const clusterOutputSchema = z
@@ -144,6 +152,49 @@ export const summaryOutputSchema = z.strictObject({
     .max(15),
 });
 
+export const assistOutputSchema = z.strictObject({
+  summary: z.string().min(1).max(1_000).optional(),
+  creates: z
+    .array(
+      z.strictObject({
+        key: z.string().min(1).max(64).optional(),
+        type: z.enum(BOARD_OBJECT_TYPES),
+        x: coordinateSchema,
+        y: coordinateSchema,
+        w: z.number().min(-BOARD_LIMITS.maxSize).max(BOARD_LIMITS.maxSize).optional(),
+        h: z.number().min(-BOARD_LIMITS.maxSize).max(BOARD_LIMITS.maxSize).optional(),
+        text: z.string().max(BOARD_LIMITS.maxTextLength).default(""),
+        style: strictStyleSchema.optional(),
+        parentId: objectIdSchema.optional(),
+        parentKey: z.string().min(1).max(64).optional(),
+        sourceId: objectIdSchema.optional(),
+        targetId: objectIdSchema.optional(),
+        sourceKey: z.string().min(1).max(64).optional(),
+        targetKey: z.string().min(1).max(64).optional(),
+      }),
+    )
+    .max(100)
+    .default([]),
+  updates: z
+    .array(
+      z.strictObject({
+        id: objectIdSchema,
+        x: coordinateSchema.optional(),
+        y: coordinateSchema.optional(),
+        w: z.number().min(-BOARD_LIMITS.maxSize).max(BOARD_LIMITS.maxSize).optional(),
+        h: z.number().min(-BOARD_LIMITS.maxSize).max(BOARD_LIMITS.maxSize).optional(),
+        text: z.string().max(BOARD_LIMITS.maxTextLength).optional(),
+        style: strictStyleSchema.optional(),
+        parentId: objectIdSchema.nullable().optional(),
+        sourceId: objectIdSchema.nullable().optional(),
+        targetId: objectIdSchema.nullable().optional(),
+      }),
+    )
+    .max(200)
+    .default([]),
+  delete_ids: z.array(objectIdSchema).max(200).default([]),
+});
+
 const MAX_PROPOSAL_CREATES = 200;
 const MAX_PROPOSAL_PATCHES = 200;
 
@@ -152,7 +203,14 @@ const proposalSetSchema = z.strictObject({
   y: coordinateSchema.optional(),
   w: z.number().min(-BOARD_LIMITS.maxSize).max(BOARD_LIMITS.maxSize).optional(),
   h: z.number().min(-BOARD_LIMITS.maxSize).max(BOARD_LIMITS.maxSize).optional(),
+  text: z.string().max(BOARD_LIMITS.maxTextLength).optional(),
+  style: strictStyleSchema.optional(),
   parentId: objectIdSchema.optional(),
+  sourceId: objectIdSchema.optional(),
+  targetId: objectIdSchema.optional(),
+  sourceAnchor: anchorSchema.optional(),
+  targetAnchor: anchorSchema.optional(),
+  deleted: z.boolean().optional(),
 });
 
 const proposalPriorSchema = z.strictObject({
@@ -160,7 +218,14 @@ const proposalPriorSchema = z.strictObject({
   y: coordinateSchema.nullable().optional(),
   w: z.number().min(-BOARD_LIMITS.maxSize).max(BOARD_LIMITS.maxSize).nullable().optional(),
   h: z.number().min(-BOARD_LIMITS.maxSize).max(BOARD_LIMITS.maxSize).nullable().optional(),
+  text: z.string().max(BOARD_LIMITS.maxTextLength).nullable().optional(),
+  style: strictStyleSchema.nullable().optional(),
   parentId: objectIdSchema.nullable().optional(),
+  sourceId: objectIdSchema.nullable().optional(),
+  targetId: objectIdSchema.nullable().optional(),
+  sourceAnchor: anchorSchema.nullable().optional(),
+  targetAnchor: anchorSchema.nullable().optional(),
+  deleted: z.boolean().nullable().optional(),
 });
 
 function sameKeys(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
@@ -264,10 +329,18 @@ const summaryProposalSchema = z
   })
   .superRefine(refineProposal);
 
+const critiqueProposalSchema = z
+  .strictObject({
+    ...proposalBaseShape,
+    kind: z.literal("critique"),
+  })
+  .superRefine(refineProposal);
+
 export const aiProposalSchema = z.discriminatedUnion("kind", [
   clusterProposalSchema,
   diagramProposalSchema,
   summaryProposalSchema,
+  critiqueProposalSchema,
 ]);
 export type AiProposal = z.infer<typeof aiProposalSchema>;
 
@@ -286,6 +359,7 @@ const proposalKinds = {
   cluster: clusterProposalSchema,
   diagram: diagramProposalSchema,
   summary: summaryProposalSchema,
+  critique: critiqueProposalSchema,
 } as const;
 
 export const aiCreateJobResponseSchema = z.strictObject({

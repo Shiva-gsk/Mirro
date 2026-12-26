@@ -1,14 +1,53 @@
 import * as Y from "yjs";
 import type { AiApplyResult, AiMarker, AiProposal } from "@mirro/contracts";
 
+function writeStyle(yObj: Y.Map<unknown>, style: Record<string, unknown>): void {
+  let styleMap = yObj.get("style");
+  if (!(styleMap instanceof Y.Map)) {
+    styleMap = new Y.Map<unknown>();
+    yObj.set("style", styleMap);
+  }
+  const st = styleMap as Y.Map<unknown>;
+  for (const [k, v] of Object.entries(style)) {
+    if (v === undefined) {
+      st.delete(k);
+    } else {
+      st.set(k, v);
+    }
+  }
+}
+
 function writeObj(objectsMap: Y.Map<unknown>, obj: Record<string, unknown>, id: string): void {
   const yObj = new Y.Map<unknown>();
   for (const [k, v] of Object.entries(obj)) {
-    if (v !== undefined) {
+    if (v === undefined) {
+      continue;
+    }
+    if (k === "style" && typeof v === "object" && v !== null) {
+      writeStyle(yObj, v as Record<string, unknown>);
+    } else {
       yObj.set(k, v);
     }
   }
   objectsMap.set(id, yObj);
+}
+
+function readComparableField(yObj: Y.Map<unknown>, field: string): unknown {
+  if (!yObj.has(field)) {
+    return null;
+  }
+  const val = yObj.get(field);
+  return val instanceof Y.Map ? val.toJSON() : val;
+}
+
+function valuesEqual(a: unknown, b: unknown): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    return JSON.stringify(a) === JSON.stringify(b);
+  }
+  return false;
 }
 
 export function applyProposalToDoc(
@@ -32,7 +71,6 @@ export function applyProposalToDoc(
   let applied = 0;
   let skipped = 0;
 
-  // Apply patches first so cluster frames know whether any member moved
   for (const patch of proposal.patches) {
     const yObj = objectsMap.get(patch.id);
     if (!(yObj instanceof Y.Map) || yObj.get("deleted") === true) {
@@ -42,8 +80,8 @@ export function applyProposalToDoc(
 
     let stale = false;
     for (const [field, expected] of Object.entries(patch.expect)) {
-      const current = yObj.has(field) ? yObj.get(field) : null;
-      if (current !== expected) {
+      const current = readComparableField(yObj, field);
+      if (!valuesEqual(current, expected)) {
         stale = true;
         break;
       }
@@ -56,6 +94,11 @@ export function applyProposalToDoc(
     for (const [field, nextVal] of Object.entries(patch.set)) {
       if (nextVal === null || nextVal === undefined) {
         yObj.delete(field);
+      } else if (field === "style" && typeof nextVal === "object") {
+        writeStyle(yObj, nextVal as Record<string, unknown>);
+      } else if (field === "deleted" && nextVal === true) {
+        yObj.set("deleted", true);
+        yObj.set("deletedAt", Date.now());
       } else {
         yObj.set(field, nextVal);
       }
@@ -119,14 +162,16 @@ export function revertProposalInDoc(
 
   for (const patch of proposal.patches) {
     const yObj = objectsMap.get(patch.id);
-    if (!(yObj instanceof Y.Map) || yObj.get("deleted") === true) {
+    if (!(yObj instanceof Y.Map)) {
       continue;
     }
-    // Check current values match applied `set` (ADR-0004 rev 5)
+    if (yObj.get("deleted") === true && patch.set.deleted !== true) {
+      continue;
+    }
     let untouched = true;
     for (const [field, appliedVal] of Object.entries(patch.set)) {
-      const currentVal = yObj.has(field) ? yObj.get(field) : null;
-      if (currentVal !== appliedVal) {
+      const currentVal = readComparableField(yObj, field);
+      if (!valuesEqual(currentVal, appliedVal)) {
         untouched = false;
         break;
       }
@@ -135,8 +180,13 @@ export function revertProposalInDoc(
       continue;
     }
     for (const [field, prevVal] of Object.entries(patch.undo)) {
-      if (prevVal === null || prevVal === undefined) {
+      if (field === "deleted" && (prevVal === null || prevVal === undefined || prevVal === false)) {
+        yObj.delete("deleted");
+        yObj.delete("deletedAt");
+      } else if (prevVal === null || prevVal === undefined) {
         yObj.delete(field);
+      } else if (field === "style" && typeof prevVal === "object") {
+        writeStyle(yObj, prevVal as Record<string, unknown>);
       } else {
         yObj.set(field, prevVal);
       }

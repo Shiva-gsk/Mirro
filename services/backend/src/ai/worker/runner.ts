@@ -3,12 +3,18 @@ import type { Pool } from "pg";
 import * as Y from "yjs";
 import { safeRead, type BoardObject } from "@mirro/board-schema";
 import {
+  assistRequestSchema,
   clusterRequestSchema,
   diagramRequestSchema,
   summaryRequestSchema,
 } from "@mirro/contracts";
 import type { BackendConfig } from "../../config.js";
-import { buildClusterProposal, buildDiagramProposal, buildSummaryProposal } from "./layout.js";
+import {
+  buildAssistProposal,
+  buildClusterProposal,
+  buildDiagramProposal,
+  buildSummaryProposal,
+} from "./layout.js";
 import type { AiProvider } from "./provider.js";
 
 async function loadObjectsReadOnly(pool: Pool, boardId: string): Promise<BoardObject[]> {
@@ -54,7 +60,7 @@ export async function processNextAiJob(
   let job: {
     id: string;
     board_id: string;
-    kind: "cluster" | "diagram" | "summary";
+    kind: "cluster" | "diagram" | "summary" | "critique";
     input: unknown;
   } | null = null;
 
@@ -111,6 +117,10 @@ export async function processNextAiJob(
       const input = diagramRequestSchema.parse(job.input);
       const out = await provider.diagram(input.prompt, controller.signal);
       proposal = buildDiagramProposal(job.id, objects, out, input.anchor);
+    } else if (job.kind === "critique") {
+      const input = assistRequestSchema.parse(job.input);
+      const out = await provider.assist(input.instruction, objects, input.selected_ids, controller.signal);
+      proposal = buildAssistProposal(job.id, objects, out);
     } else {
       summaryRequestSchema.parse(job.input);
       const out = await provider.summary(objects, controller.signal);

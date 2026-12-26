@@ -46,10 +46,10 @@ export async function pruneAutoVersions(
   await pool.query(
     `DELETE FROM board_versions
      WHERE board_id = $1
-       AND kind = 'auto'
+       AND kind = 'checkpoint'
        AND id NOT IN (
          SELECT id FROM board_versions
-         WHERE board_id = $1 AND kind = 'auto'
+         WHERE board_id = $1 AND kind = 'checkpoint'
          ORDER BY created_at DESC
          LIMIT $2
        )`,
@@ -96,13 +96,13 @@ export function registerVersionRoutes(
     const doc = await loadBoardDocument(pool, boardId);
     const rawState = Y.encodeStateAsUpdate(doc);
     const compressed = gzipSync(rawState);
-    const stateHash = Buffer.from(createHash("sha256").update(rawState).digest());
+    const stateHash = createHash("sha256").update(rawState).digest("hex");
 
     const res = await pool.query(
-      `INSERT INTO board_versions (board_id, label, kind, snapshot, encoding, state_hash, created_by)
-       VALUES ($1, $2, 'manual', $3, 'gzip', $4, $5)
+      `INSERT INTO board_versions (board_id, label, kind, state, encoding, raw_bytes, state_hash, created_by)
+       VALUES ($1, $2, 'manual', $3, 'gzip', $4, $5, $6)
        RETURNING id, label, kind, created_by, created_at`,
-      [boardId, parsed.data.label, compressed, stateHash, principal.user.id],
+      [boardId, parsed.data.label, compressed, rawState.byteLength, stateHash, principal.user.id],
     );
     const row = res.rows[0];
     return reply.code(201).send({
@@ -121,14 +121,14 @@ export function registerVersionRoutes(
     await requireBoardRole(pool, principal, boardId);
 
     const res = await pool.query(
-      "SELECT snapshot, encoding FROM board_versions WHERE id = $1 AND board_id = $2",
+      "SELECT state, encoding FROM board_versions WHERE id = $1 AND board_id = $2",
       [versionId, boardId],
     );
     if (res.rowCount !== 1) {
       throw new HttpError(404, "NOT_FOUND", "Version not found");
     }
-    const row = res.rows[0] as { snapshot: Buffer; encoding: "raw" | "gzip" };
-    const objects = readObjectsFromState(row.snapshot, row.encoding);
+    const row = res.rows[0] as { state: Buffer; encoding: "raw" | "gzip" };
+    const objects = readObjectsFromState(row.state, row.encoding);
     return reply.code(200).send({ objects });
   });
 
@@ -145,7 +145,7 @@ export function registerVersionRoutes(
     }
 
     const targetRes = await pool.query(
-      "SELECT label, snapshot, encoding FROM board_versions WHERE id = $1 AND board_id = $2",
+      "SELECT label, state, encoding FROM board_versions WHERE id = $1 AND board_id = $2",
       [versionId, boardId],
     );
     if (targetRes.rowCount !== 1) {
@@ -153,25 +153,26 @@ export function registerVersionRoutes(
     }
     const targetRow = targetRes.rows[0] as {
       label: string | null;
-      snapshot: Buffer;
+      state: Buffer;
       encoding: "raw" | "gzip";
     };
-    const targetObjects = readObjectsFromState(targetRow.snapshot, targetRow.encoding);
+    const targetObjects = readObjectsFromState(targetRow.state, targetRow.encoding);
     const targetById = new Map(targetObjects.map((o) => [o.id, o]));
 
     // 1. Save restore_backup of current state first
     const currentDoc = await loadBoardDocument(pool, boardId);
     const backupRaw = Y.encodeStateAsUpdate(currentDoc);
     const backupCompressed = gzipSync(backupRaw);
-    const backupHash = Buffer.from(createHash("sha256").update(backupRaw).digest());
+    const backupHash = createHash("sha256").update(backupRaw).digest("hex");
     const backupRes = await pool.query(
-      `INSERT INTO board_versions (board_id, label, kind, snapshot, encoding, state_hash, created_by)
-       VALUES ($1, $2, 'restore_backup', $3, 'gzip', $4, $5)
+      `INSERT INTO board_versions (board_id, label, kind, state, encoding, raw_bytes, state_hash, created_by)
+       VALUES ($1, $2, 'restore_backup', $3, 'gzip', $4, $5, $6)
        RETURNING id`,
       [
         boardId,
         `Backup before restoring ${targetRow.label ?? versionId}`,
         backupCompressed,
+        backupRaw.byteLength,
         backupHash,
         principal.user.id,
       ],

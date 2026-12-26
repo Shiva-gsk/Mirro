@@ -10,6 +10,7 @@ import type { Pool } from "pg";
 import { WebSocketServer, type RawData } from "ws";
 import * as Y from "yjs";
 import type { BackendConfig } from "../config.js";
+import { compactBoard } from "./compaction.js";
 import { extractSyncPayload, MessageType, parseEnvelope, SyncType } from "./envelope.js";
 import { loadBoardDocument } from "./loader.js";
 import { BoardPersistQueue, type CommitResult } from "./persist-queue.js";
@@ -143,6 +144,8 @@ export function createRealtime(options: CreateRealtimeOptions): RealtimeServer {
   const { pool, config } = options;
   const queues = new Map<string, BoardPersistQueue>();
   const shadows = new Map<string, Y.Doc>();
+  const updatesSinceCompact = new Map<string, number>();
+  const compactingBoards = new Set<string>();
   const acceptedCounts = new WeakMap<Connection<RealtimeContext>, number>();
   const pendingAcceptedSequences = new WeakMap<Connection<RealtimeContext>, number>();
   const completedSequences = new WeakMap<Connection<RealtimeContext>, Set<number>>();
@@ -382,6 +385,19 @@ export function createRealtime(options: CreateRealtimeOptions): RealtimeServer {
             ? { actorId: originObj.context.actorId }
             : {}),
       });
+
+      const nextCount = (updatesSinceCompact.get(boardId) ?? 0) + 1;
+      if (nextCount >= config.compactEveryUpdates && !compactingBoards.has(boardId)) {
+        updatesSinceCompact.set(boardId, 0);
+        compactingBoards.add(boardId);
+        void compactBoard(pool, boardId, config)
+          .catch(() => undefined)
+          .finally(() => {
+            compactingBoards.delete(boardId);
+          });
+      } else {
+        updatesSinceCompact.set(boardId, nextCount);
+      }
 
       if (originObj?.source === "connection") {
         const repaired = repairDocument(document, config.maxObjectsPerBoard);

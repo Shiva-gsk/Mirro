@@ -13,7 +13,10 @@ import {
   AiPanel,
   applyBoardTemplate,
   CommentsPanel,
+  exportBoardPdf,
+  exportBoardPng,
   exportBoardSvg,
+  SharePanel,
   VersionsPanel,
 } from "./panels/RightPanels.js";
 
@@ -415,15 +418,17 @@ function ShareAcceptScreen(props: { token: string; onAccepted: (boardId: string)
   );
 }
 
-function BoardScreen(props: { boardId: string; onBack: () => void }) {
+function BoardScreen(props: { boardId: string; userName?: string; onBack: () => void }) {
   const token = useMemo(() => intakeBoardTokenFromUrl(), [props.boardId]);
   const [boardInfo, setBoardInfo] = useState<{ name: string; role: string } | null>(null);
   const [tool, setTool] = useState<CanvasTool>("select");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [zoom, setZoom] = useState(1);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("Offline");
   const [peersCount, setPeersCount] = useState(0);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [recovery, setRecovery] = useState<RecoveryPayload | null>(null);
-  const [rightPanel, setRightPanel] = useState<"none" | "comments" | "versions" | "ai">("none");
+  const [rightPanel, setRightPanel] = useState<"none" | "comments" | "versions" | "ai" | "share">("none");
   const [client, setClient] = useState<BoardClient | null>(null);
 
   useEffect(() => {
@@ -447,6 +452,7 @@ function BoardScreen(props: { boardId: string; onBack: () => void }) {
       boardId: props.boardId,
       wsUrl: getWsUrl(),
       token,
+      ...(props.userName ? { userName: props.userName } : {}),
       onRecoveryNeeded: (payload) => {
         setRecovery(payload);
       },
@@ -459,8 +465,19 @@ function BoardScreen(props: { boardId: string; onBack: () => void }) {
       setPeersCount(boardClient.getPeers().length);
     });
 
+    const pollNotifications = () => {
+      void apiFetch<{ notifications: unknown[] }>("/api/notifications?unread=true", {}, token)
+        .then((res) => {
+          if (!cancelled) setUnreadCount(res.notifications.length);
+        })
+        .catch(() => undefined);
+    };
+    pollNotifications();
+    const notifTimer = setInterval(pollNotifications, 5_000);
+
     return () => {
       cancelled = true;
+      clearInterval(notifTimer);
       unsub();
       window.dispatchEvent(new CustomEvent("mirro:board-mounted", { detail: null }));
       boardClient.destroy();
@@ -558,7 +575,40 @@ function BoardScreen(props: { boardId: string; onBack: () => void }) {
             className="mirro-btn"
             onClick={() => exportBoardSvg(client, props.boardId)}
           >
-            Export SVG
+            SVG
+          </button>
+          <button
+            type="button"
+            className="mirro-btn"
+            onClick={() => exportBoardPng(client, props.boardId)}
+          >
+            PNG
+          </button>
+          <button
+            type="button"
+            className="mirro-btn"
+            onClick={() => exportBoardPdf(client)}
+          >
+            PDF
+          </button>
+          <button
+            type="button"
+            className="mirro-btn"
+            title="Unread notifications"
+            onClick={() => {
+              void apiFetch("/api/notifications/read-all", { method: "POST" }, token)
+                .then(() => setUnreadCount(0))
+                .catch(() => undefined);
+            }}
+          >
+            🔔{unreadCount > 0 ? ` ${unreadCount}` : ""}
+          </button>
+          <button
+            type="button"
+            className={`mirro-btn ${rightPanel === "share" ? "mirro-btn-active" : ""}`}
+            onClick={() => setRightPanel((p) => (p === "share" ? "none" : "share"))}
+          >
+            Share
           </button>
           <button
             type="button"
@@ -616,28 +666,54 @@ function BoardScreen(props: { boardId: string; onBack: () => void }) {
           })}
         </aside>
 
-        {!readOnly && client && (
-          <div className="mirro-dock-bottom">
-            <button
-              type="button"
-              className="mirro-btn mirro-btn-ghost"
-              title="Undo (Ctrl+Z)"
-              onClick={() => client.undo()}
-              style={{ height: 30, padding: "0 10px" }}
-            >
-              ↶ Undo
-            </button>
-            <button
-              type="button"
-              className="mirro-btn mirro-btn-ghost"
-              title="Redo (Ctrl+Shift+Z)"
-              onClick={() => client.redo()}
-              style={{ height: 30, padding: "0 10px" }}
-            >
-              ↷ Redo
-            </button>
-          </div>
-        )}
+        <div className="mirro-dock-bottom">
+          {!readOnly && client && (
+            <>
+              <button
+                type="button"
+                className="mirro-btn mirro-btn-ghost"
+                title="Undo (Ctrl+Z)"
+                onClick={() => client.undo()}
+                style={{ height: 30, padding: "0 10px" }}
+              >
+                ↶ Undo
+              </button>
+              <button
+                type="button"
+                className="mirro-btn mirro-btn-ghost"
+                title="Redo (Ctrl+Shift+Z)"
+                onClick={() => client.redo()}
+                style={{ height: 30, padding: "0 10px" }}
+              >
+                ↷ Redo
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="mirro-btn mirro-btn-ghost"
+            style={{ height: 30, padding: "0 8px" }}
+            onClick={() => setZoom((z) => Math.max(0.1, Math.round((z - 0.1) * 10) / 10))}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            className="mirro-btn mirro-btn-ghost"
+            style={{ height: 30, padding: "0 8px", fontSize: 12 }}
+            onClick={() => setZoom(1)}
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+          <button
+            type="button"
+            className="mirro-btn mirro-btn-ghost"
+            style={{ height: 30, padding: "0 8px" }}
+            onClick={() => setZoom((z) => Math.min(4, Math.round((z + 0.1) * 10) / 10))}
+          >
+            +
+          </button>
+        </div>
 
         {client && (
           <KonvaBoard
@@ -647,6 +723,8 @@ function BoardScreen(props: { boardId: string; onBack: () => void }) {
             readOnly={readOnly}
             selectedIds={selectedIds}
             onSelectionChange={setSelectedIds}
+            zoom={zoom}
+            onZoomChange={setZoom}
           />
         )}
 
@@ -664,6 +742,9 @@ function BoardScreen(props: { boardId: string; onBack: () => void }) {
               </button>
             </div>
             <div className="mirro-right-panel-body">
+              {rightPanel === "share" && (
+                <SharePanel boardId={props.boardId} isOwner={boardInfo?.role === "owner"} />
+              )}
               {rightPanel === "comments" && (
                 <CommentsPanel boardId={props.boardId} readOnly={readOnly} selectedIds={selectedIds} />
               )}
@@ -712,7 +793,13 @@ export function App() {
 
   if (path.startsWith("/b/")) {
     const boardId = path.slice("/b/".length);
-    return <BoardScreen boardId={boardId} onBack={() => navigate("/", setPath)} />;
+    return (
+      <BoardScreen
+        boardId={boardId}
+        {...(user?.display_name ? { userName: user.display_name } : {})}
+        onBack={() => navigate("/", setPath)}
+      />
+    );
   }
 
   if (path.startsWith("/s/")) {

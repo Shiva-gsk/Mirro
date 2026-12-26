@@ -1,12 +1,22 @@
 import { createHash } from "node:crypto";
-import type { BoardObject, StrictBoardObjectDraft } from "@mirro/board-schema";
+import { OBJECT_DEFAULTS, type BoardObject, type StrictBoardObjectDraft } from "@mirro/board-schema";
 import type { AiProposal, AiProposalPatch } from "@mirro/contracts";
-import type { ClusterOutput, DiagramOutput, SummaryOutput } from "./provider.js";
+import type { AssistOutput, ClusterOutput, DiagramOutput, SummaryOutput } from "./provider.js";
 
 export function deterministicId(jobId: string, name: string): string {
   const hex = createHash("sha256").update(`${jobId}:${name}`).digest("hex").slice(0, 24);
   return `ai_${hex}`;
 }
+
+const NODE_COLORS: Record<string, { fill: string; stroke: string }> = {
+  client: { fill: "#e8f0fe", stroke: "#1a73e8" },
+  service: { fill: "#f3e8fd", stroke: "#8430ce" },
+  database: { fill: "#e6f4ea", stroke: "#1e8e3e" },
+  queue: { fill: "#fef7e0", stroke: "#f9ab00" },
+  cache: { fill: "#fce8e6", stroke: "#d93025" },
+  external: { fill: "#f1f3f4", stroke: "#5f6368" },
+  generic: { fill: "#ffffff", stroke: "#5f6368" },
+};
 
 export function buildClusterProposal(
   jobId: string,
@@ -119,6 +129,7 @@ export function buildDiagramProposal(
     nodeIds.set(node.key, id);
     const col = idx % cols;
     const row = Math.floor(idx / cols);
+    const style = NODE_COLORS[node.kind] ?? NODE_COLORS.generic;
     creates.push({
       id,
       type: node.kind === "database" || node.kind === "queue" ? "ellipse" : "rect",
@@ -128,6 +139,7 @@ export function buildDiagramProposal(
       h: nodeH,
       z: maxZ + idx + 2,
       text: node.label,
+      ...(style ? { style } : {}),
       parentId: frameId,
     });
   });
@@ -214,5 +226,119 @@ export function buildSummaryProposal(
     created_object_ids: creates.map((c) => c.id),
     creates,
     patches: [],
+  };
+}
+
+export function buildAssistProposal(
+  jobId: string,
+  objects: BoardObject[],
+  output: AssistOutput,
+): AiProposal {
+  const byId = new Map(objects.map((o) => [o.id, o]));
+  const maxZ = objects.reduce((acc, o) => Math.max(acc, o.z), 0);
+
+  const keyToId = new Map<string, string>();
+  output.creates.forEach((item, idx) => {
+    const id = deterministicId(jobId, `assist-${item.key ?? idx}`);
+    if (item.key) {
+      keyToId.set(item.key, id);
+    }
+  });
+
+  const creates: StrictBoardObjectDraft[] = output.creates.map((item, idx) => {
+    const defaults = OBJECT_DEFAULTS[item.type];
+    const id = item.key
+      ? (keyToId.get(item.key) ?? deterministicId(jobId, `assist-${idx}`))
+      : deterministicId(jobId, `assist-${idx}`);
+    const parentId = item.parentKey
+      ? keyToId.get(item.parentKey)
+      : item.parentId && byId.has(item.parentId)
+        ? item.parentId
+        : undefined;
+    const sourceId = item.sourceKey
+      ? keyToId.get(item.sourceKey)
+      : item.sourceId && byId.has(item.sourceId)
+        ? item.sourceId
+        : undefined;
+    const targetId = item.targetKey
+      ? keyToId.get(item.targetKey)
+      : item.targetId && byId.has(item.targetId)
+        ? item.targetId
+        : undefined;
+
+    return {
+      id,
+      type: item.type,
+      x: item.x,
+      y: item.y,
+      w: item.w ?? defaults.w,
+      h: item.h ?? defaults.h,
+      z: maxZ + idx + 1,
+      text: item.text,
+      ...(item.style ? { style: item.style } : {}),
+      ...(parentId ? { parentId } : {}),
+      ...(sourceId ? { sourceId } : {}),
+      ...(targetId ? { targetId } : {}),
+      ...(sourceId ? { sourceAnchor: "center" as const } : {}),
+      ...(targetId ? { targetAnchor: "center" as const } : {}),
+    };
+  });
+
+  const patches: AiProposalPatch[] = [];
+  const seenPatchIds = new Set<string>();
+
+  for (const upd of output.updates) {
+    const existing = byId.get(upd.id);
+    if (!existing || seenPatchIds.has(upd.id)) {
+      continue;
+    }
+    const set: Record<string, unknown> = {};
+    const expect: Record<string, unknown> = {};
+    const undo: Record<string, unknown> = {};
+
+    for (const field of ["x", "y", "w", "h", "text", "style", "parentId", "sourceId", "targetId"] as const) {
+      const nextVal = upd[field];
+      if (nextVal === undefined) {
+        continue;
+      }
+      if (nextVal === null) {
+        continue;
+      }
+      set[field] = nextVal;
+      const curVal = existing[field] ?? null;
+      expect[field] = curVal;
+      undo[field] = curVal;
+    }
+    if (Object.keys(set).length > 0) {
+      seenPatchIds.add(upd.id);
+      patches.push({
+        id: upd.id,
+        set: set as AiProposalPatch["set"],
+        expect: expect as AiProposalPatch["expect"],
+        undo: undo as AiProposalPatch["undo"],
+      });
+    }
+  }
+
+  for (const delId of output.delete_ids) {
+    const existing = byId.get(delId);
+    if (!existing || seenPatchIds.has(delId)) {
+      continue;
+    }
+    seenPatchIds.add(delId);
+    patches.push({
+      id: delId,
+      set: { deleted: true },
+      expect: { deleted: existing.deleted ?? null },
+      undo: { deleted: existing.deleted ?? null },
+    });
+  }
+
+  return {
+    kind: "critique",
+    version: 1,
+    created_object_ids: creates.map((c) => c.id),
+    creates,
+    patches,
   };
 }

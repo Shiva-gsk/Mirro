@@ -14,6 +14,10 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["packages/*/test/**/*.test.ts", "services/backend/test/**/*.test.ts"],
+    include: [
+      "apps/web/test/**/*.test.ts",
+      "packages/*/test/**/*.test.ts",
+      "services/backend/test/**/*.test.ts",
+    ],
   },
 });

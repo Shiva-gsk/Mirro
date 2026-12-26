@@ -72,7 +72,7 @@ export async function compactBoard(
 
     const rawState = Y.encodeStateAsUpdate(doc);
     const compressed = gzipSync(rawState);
-    const stateHash = Buffer.from(createHash("sha256").update(rawState).digest());
+    const stateHash = createHash("sha256").update(rawState).digest("hex");
 
     // Verify before persist/prune
     const verifyDoc = new Y.Doc();
@@ -80,10 +80,10 @@ export async function compactBoard(
 
     await client.query("BEGIN");
     const insertRes = await client.query(
-      `INSERT INTO board_snapshots (board_id, covered_sequence, state, encoding, state_hash)
-       VALUES ($1, $2, $3, 'gzip', $4)
+      `INSERT INTO board_snapshots (board_id, covered_sequence, state, encoding, raw_bytes, state_hash)
+       VALUES ($1, $2, $3, 'gzip', $4, $5)
        RETURNING id`,
-      [boardId, maxSeq.toString(), compressed, stateHash],
+      [boardId, maxSeq.toString(), compressed, rawState.byteLength, stateHash],
     );
     const snapshotId = insertRes.rows[0].id as string;
 

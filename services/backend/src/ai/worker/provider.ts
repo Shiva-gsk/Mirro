@@ -1,4 +1,5 @@
 import {
+  assistOutputSchema,
   clusterOutputSchema,
   diagramOutputSchema,
   summaryOutputSchema,
@@ -9,11 +10,18 @@ import type { BoardObject } from "@mirro/board-schema";
 export type ClusterOutput = z.infer<typeof clusterOutputSchema>;
 export type DiagramOutput = z.infer<typeof diagramOutputSchema>;
 export type SummaryOutput = z.infer<typeof summaryOutputSchema>;
+export type AssistOutput = z.infer<typeof assistOutputSchema>;
 
 export interface AiProvider {
   cluster(objects: BoardObject[], signal?: AbortSignal): Promise<ClusterOutput>;
   diagram(prompt: string, signal?: AbortSignal): Promise<DiagramOutput>;
   summary(objects: BoardObject[], signal?: AbortSignal): Promise<SummaryOutput>;
+  assist(
+    instruction: string,
+    objects: BoardObject[],
+    selectedIds?: string[],
+    signal?: AbortSignal,
+  ): Promise<AssistOutput>;
 }
 
 export interface OpenRouterConfig {
@@ -38,6 +46,25 @@ export function extractJson(text: string): unknown {
     }
     throw new Error("Could not parse JSON from AI response");
   }
+}
+
+function compactBoardContext(objects: BoardObject[], selectedIds: string[] = []): string {
+  const selectedSet = new Set(selectedIds);
+  const items = objects.slice(0, 150).map((o) => ({
+    id: o.id,
+    type: o.type,
+    x: Math.round(o.x),
+    y: Math.round(o.y),
+    w: Math.round(o.w),
+    h: Math.round(o.h),
+    text: o.text.slice(0, 200),
+    ...(o.parentId ? { parentId: o.parentId } : {}),
+    ...(o.sourceId ? { sourceId: o.sourceId } : {}),
+    ...(o.targetId ? { targetId: o.targetId } : {}),
+    ...(o.style ? { style: o.style } : {}),
+    ...(selectedSet.has(o.id) ? { selected: true } : {}),
+  }));
+  return JSON.stringify(items);
 }
 
 export function createOpenRouterProvider(config: OpenRouterConfig): AiProvider {
@@ -138,6 +165,20 @@ export function createOpenRouterProvider(config: OpenRouterConfig): AiProvider {
         signal,
       );
     },
+    async assist(instruction, objects, selectedIds, signal) {
+      const systemPrompt = [
+        "You are Mirro's AI Whiteboard Facilitator. You can CREATE new objects, UPDATE existing objects (rename text, recolor style.fill/stroke, move x/y, resize w/h, reparent, rewire connectors), and DELETE existing objects/diagrams.",
+        "Return ONLY valid JSON matching:",
+        '{"summary":"brief note","creates":[{"key":"optional_ref","type":"sticky|rect|ellipse|text|connector|frame","x":100,"y":100,"w":200,"h":120,"text":"...","style":{"fill":"#e8f0fe","stroke":"#1a73e8"},"parentId":"existing_id","parentKey":"new_frame_key","sourceId":"existing_id","targetId":"existing_id","sourceKey":"new_key","targetKey":"new_key"}],"updates":[{"id":"existing_id","text":"...","x":100,"y":100,"w":200,"h":120,"style":{"fill":"#e6f4ea"}}],"delete_ids":["existing_id"]}',
+        "Rules:",
+        "- Only use IDs present in the provided board objects for updates, delete_ids, parentId, sourceId, targetId.",
+        "- For new objects linked together, give them a 'key' and reference 'parentKey', 'sourceKey', or 'targetKey'.",
+        "- Keep coordinates clean and non-overlapping.",
+        "- If asked to delete a diagram or group, include the frame, its child nodes, and any connected arrows in delete_ids.",
+      ].join("\n");
+      const userPrompt = `Instruction: ${instruction}\n\nCurrent board objects:\n${compactBoardContext(objects, selectedIds)}`;
+      return callModel(systemPrompt, userPrompt, assistOutputSchema, signal);
+    },
   };
 }
 
@@ -171,6 +212,41 @@ export function createFakeAiProvider(): AiProvider {
         summary: `Board contains ${objects.length} objects.`,
         themes: ["Overview"],
         action_items: [{ text: "Review grouped items" }],
+      });
+    },
+    async assist(instruction, objects, selectedIds) {
+      const lower = instruction.toLowerCase();
+      if (lower.includes("delete") && selectedIds && selectedIds.length > 0) {
+        return assistOutputSchema.parse({
+          summary: `Deleted ${selectedIds.length} selected object(s).`,
+          creates: [],
+          updates: [],
+          delete_ids: selectedIds,
+        });
+      }
+      if (lower.includes("rename") && objects[0]) {
+        return assistOutputSchema.parse({
+          summary: "Updated first object text.",
+          creates: [],
+          updates: [{ id: objects[0].id, text: instruction }],
+          delete_ids: [],
+        });
+      }
+      return assistOutputSchema.parse({
+        summary: "Added facilitator sticky note.",
+        creates: [
+          {
+            type: "sticky",
+            x: 120,
+            y: 120,
+            w: 220,
+            h: 140,
+            text: `AI Note: ${instruction.slice(0, 120)}`,
+            style: { fill: "#e8f0fe" },
+          },
+        ],
+        updates: [],
+        delete_ids: [],
       });
     },
   };

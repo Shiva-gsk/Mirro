@@ -332,7 +332,7 @@ export function registerWorkspaceRoutes(
     const tokenHash = hashOpaqueToken(rawToken);
     const expiresInHours = parsed.data.expires_in_hours ?? 168;
     const res = await pool.query(
-      `INSERT INTO share_links (board_id, token_hash, role, created_by, expires_at)
+      `INSERT INTO board_share_links (board_id, token_hash, role, created_by, expires_at)
        VALUES ($1, $2, $3, $4, now() + make_interval(hours => $5))
        RETURNING id`,
       [boardId, tokenHash, parsed.data.role, principal.user.id, expiresInHours],
@@ -351,7 +351,7 @@ export function registerWorkspaceRoutes(
     await requireBoardRole(pool, principal, boardId, ["owner"]);
     const res = await pool.query(
       `SELECT id, role, expires_at, revoked_at, created_at
-       FROM share_links
+       FROM board_share_links
        WHERE board_id = $1
        ORDER BY created_at DESC`,
       [boardId],
@@ -366,7 +366,7 @@ export function registerWorkspaceRoutes(
     const principal = await authenticateRequest(pool, request);
     await requireBoardRole(pool, principal, boardId, ["owner"]);
     await pool.query(
-      "UPDATE share_links SET revoked_at = now() WHERE id = $1 AND board_id = $2",
+      "UPDATE board_share_links SET revoked_at = now() WHERE id = $1 AND board_id = $2",
       [linkId, boardId],
     );
     return reply.code(204).send();
@@ -384,7 +384,7 @@ export function registerWorkspaceRoutes(
 
     const linkRes = await pool.query(
       `SELECT id, board_id, role
-       FROM share_links
+       FROM board_share_links
        WHERE token_hash = $1
          AND revoked_at IS NULL
          AND (expires_at IS NULL OR expires_at > now())`,

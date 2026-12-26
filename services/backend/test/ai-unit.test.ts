@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import type { BoardObject } from "@mirro/board-schema";
 import { applyProposalToDoc, revertProposalInDoc } from "../src/ai/apply.js";
-import { buildClusterProposal, buildDiagramProposal, buildSummaryProposal } from "../src/ai/worker/layout.js";
+import {
+  buildAssistProposal,
+  buildClusterProposal,
+  buildDiagramProposal,
+  buildSummaryProposal,
+} from "../src/ai/worker/layout.js";
 import { createFakeAiProvider, extractJson } from "../src/ai/worker/provider.js";
 
 function seedObjects(doc: Y.Doc, items: BoardObject[]) {
@@ -72,5 +77,46 @@ describe("AI layout, apply, and revert", () => {
     expect(extractJson('```json\n{"a":1}\n```')).toEqual({ a: 1 });
     expect(extractJson('Here is the JSON:\n{"clusters":[]}\nThanks!')).toEqual({ clusters: [] });
     expect(() => extractJson("not json at all")).toThrow();
+  });
+
+  it("modifies and deletes existing diagram objects via assist and reverts cleanly", () => {
+    const existing: BoardObject[] = [
+      { id: "node_11111111", type: "rect", x: 100, y: 100, w: 180, h: 72, z: 1, text: "Old Service" },
+      { id: "node_22222222", type: "ellipse", x: 350, y: 100, w: 180, h: 72, z: 2, text: "Redis" },
+    ];
+    const doc = new Y.Doc();
+    seedObjects(doc, existing);
+
+    const jobId = "00000000-0000-4000-8000-000000000030";
+    const proposal = buildAssistProposal(jobId, existing, {
+      summary: "Updated service and removed Redis",
+      creates: [
+        {
+          key: "new_db",
+          type: "ellipse",
+          x: 350,
+          y: 220,
+          w: 180,
+          h: 72,
+          text: "Postgres",
+          style: { fill: "#e6f4ea" },
+        },
+      ],
+      updates: [{ id: "node_11111111", text: "GraphQL Gateway" }],
+      delete_ids: ["node_22222222"],
+    });
+
+    const applied = applyProposalToDoc(doc, jobId, proposal, "server");
+    expect(applied.noop).toBe(false);
+
+    const n1 = doc.getMap("objects").get("node_11111111") as Y.Map<unknown>;
+    const n2 = doc.getMap("objects").get("node_22222222") as Y.Map<unknown>;
+    expect(n1.get("text")).toBe("GraphQL Gateway");
+    expect(n2.get("deleted")).toBe(true);
+
+    const reverted = revertProposalInDoc(doc, jobId, proposal);
+    expect(reverted).toBe(true);
+    expect(n1.get("text")).toBe("Old Service");
+    expect(n2.get("deleted")).toBeUndefined();
   });
 });
